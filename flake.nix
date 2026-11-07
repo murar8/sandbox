@@ -22,17 +22,26 @@
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
         };
+        rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+        cargoPackage = (pkgs.lib.importTOML ./Cargo.toml).package;
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rustToolchain;
+          rustc = rustToolchain;
+        };
       in
       {
         formatter = pkgs.nixfmt;
 
         devShells.default = pkgs.mkShell {
-          packages = [ (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml) ];
+          packages = [
+            rustToolchain
+            pkgs.nixfmt
+          ];
         };
 
-        packages.default = pkgs.rustPlatform.buildRustPackage {
-          pname = "agent-vm";
-          version = "0.1.0";
+        packages.default = rustPlatform.buildRustPackage {
+          pname = cargoPackage.name;
+          inherit (cargoPackage) version;
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
         };
