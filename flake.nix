@@ -23,11 +23,6 @@
           overlays = [ rust-overlay.overlays.default ];
         };
         rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-        cargoPackage = (pkgs.lib.importTOML ./Cargo.toml).package;
-        rustPlatform = pkgs.makeRustPlatform {
-          cargo = rustToolchain;
-          rustc = rustToolchain;
-        };
       in
       {
         formatter = pkgs.nixfmt;
@@ -37,13 +32,6 @@
             rustToolchain
             pkgs.nixfmt
           ];
-        };
-
-        packages.default = rustPlatform.buildRustPackage {
-          pname = cargoPackage.name;
-          inherit (cargoPackage) version;
-          src = ./.;
-          cargoLock.lockFile = ./Cargo.lock;
         };
       }
     );
