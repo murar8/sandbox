@@ -32,6 +32,7 @@
             rustToolchain
             pkgs.nixfmt
             pkgs.qemu_kvm
+            pkgs.cloud-hypervisor
             pkgs.virtiofsd
           ];
         };
