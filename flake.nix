@@ -31,6 +31,8 @@
           packages = [
             rustToolchain
             pkgs.nixfmt
+            pkgs.qemu_kvm
+            pkgs.virtiofsd
           ];
         };
       }
