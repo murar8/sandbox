@@ -1,9 +1,9 @@
 [package]
-name = "vmm"
-version.workspace = true
+name = "agent-vm-vmm"
 edition.workspace = true
 
 [dependencies]
+tokio = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true
