@@ -1,0 +1,99 @@
+# Configuration file for `prek`, a git hook framework written in Rust.
+# See https://prek.j178.dev for more information.
+#:schema https://www.schemastore.org/prek.json
+
+[[repos]]
+repo = "builtin"
+
+[[repos.hooks]]
+id = "trailing-whitespace"
+
+[[repos.hooks]]
+id = "end-of-file-fixer"
+
+[[repos.hooks]]
+id = "check-added-large-files"
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "cargo-fmt"
+name = "cargo fmt"
+language = "system"
+entry = "cargo fmt"
+types = ["rust"]
+pass_filenames = false
+args = ["--all"]
+
+[[repos.hooks]]
+id = "cargo-clippy"
+name = "cargo clippy"
+language = "system"
+entry = "cargo clippy"
+types_or = ["rust", "toml"]
+pass_filenames = false
+args = [
+  "--workspace",
+  "--all-targets",
+  "--all-features",
+  "--locked",
+  "--",
+  "-D",
+  "warnings",
+]
+
+[[repos.hooks]]
+id = "cargo-doc"
+name = "cargo doc"
+language = "system"
+entry = "cargo doc"
+types_or = ["rust", "toml"]
+pass_filenames = false
+args = [
+  "--workspace",
+  "--all-features",
+  "--no-deps",
+  "--locked",
+  "--config",
+  'build.rustdocflags=["-Dwarnings"]',
+]
+
+[[repos.hooks]]
+id = "tombi-format"
+name = "tombi-format"
+language = "system"
+entry = "tombi format"
+types = ["toml"]
+exclude_types = ["cargo-lock"]
+
+[[repos.hooks]]
+id = "tombi-lint"
+name = "tombi-lint"
+language = "system"
+entry = "tombi lint"
+types = ["toml"]
+exclude_types = ["cargo-lock"]
+
+[[repos.hooks]]
+id = "nixfmt"
+name = "nixfmt"
+language = "system"
+entry = "nixfmt"
+types = ["nix"]
+
+[[repos.hooks]]
+id = "rumdl-fmt"
+name = "rumdl fmt"
+language = "system"
+entry = "rumdl fmt"
+types = ["markdown"]
+require_serial = true
+
+[[repos.hooks]]
+id = "rumdl-check"
+name = "rumdl check"
+language = "system"
+entry = "rumdl check"
+types = ["markdown"]
+require_serial = true

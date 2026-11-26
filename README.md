@@ -10,4 +10,3 @@ Rootless microVM sandbox for agents and untrusted code, egress only via a creden
 ## Conventions
 
 Set dependency versions in the workspace and features in crates.
-

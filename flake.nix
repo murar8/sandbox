@@ -30,9 +30,12 @@
         devShells.default = pkgs.mkShell {
           packages = [
             rustToolchain
-            pkgs.nixfmt
-            pkgs.qemu_kvm
             pkgs.cloud-hypervisor
+            pkgs.nixfmt
+            pkgs.prek
+            pkgs.qemu_kvm
+            pkgs.rumdl
+            pkgs.tombi
             pkgs.virtiofsd
           ];
         };

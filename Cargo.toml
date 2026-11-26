@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/*"]
 resolver = "3"
+members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
@@ -101,7 +101,7 @@ redundant_imports = "warn"
 redundant_lifetimes = "warn"
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage,coverage_nightly)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage,coverage_nightly)"] }
 unit_bindings = "warn"
 unsafe_code = "forbid"
 unused_extern_crates = "warn"
