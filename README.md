@@ -6,6 +6,7 @@ Rootless microVM sandbox for agents and untrusted code, egress only via a creden
 
 - `agent-vm`: CLI binary.
 - `agent-vm-vmm`: QEMU microVM launcher library.
+- `agent-vm-virtiofs`: virtiofsd sidecar library.
 
 ## Conventions
 

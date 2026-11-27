@@ -1,11 +1,12 @@
 #![warn(dead_code_pub_in_binary)]
 
 mod args;
+mod sandbox;
+mod share;
 
 use std::{io, os::unix::process::ExitStatusExt as _, process::ExitCode};
 
 use anyhow::Context as _;
-use clap::Parser as _;
 use tracing_subscriber::fmt;
 
 #[tokio::main]
@@ -21,13 +22,8 @@ async fn main() -> ExitCode {
 
 async fn run() -> anyhow::Result<ExitCode> {
     fmt().with_writer(io::stderr).init();
-    let args = args::Args::parse();
-    let mut instance =
-        agent_vm_vmm::Instance::spawn(&args.into()).context("failed to spawn instance")?;
-    let status = instance
-        .wait()
-        .await
-        .context("failed to wait for instance")?;
+    let args = args::Args::parse_validated();
+    let status = sandbox::Sandbox::spawn(args)?.wait().await?;
     let code = status
         .code()
         .or_else(|| status.signal().map(|s| s.wrapping_add(128)))

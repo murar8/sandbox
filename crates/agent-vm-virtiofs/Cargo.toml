@@ -1,0 +1,12 @@
+[package]
+name = "agent-vm-virtiofs"
+edition.workspace = true
+
+[dependencies]
+command-fds = { workspace = true, features = ["tokio"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "process", "rt"] }
+tracing.workspace = true
+
+[lints]
+workspace = true
