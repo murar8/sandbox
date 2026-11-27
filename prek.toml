@@ -39,8 +39,7 @@ args = [
   "--all-features",
   "--locked",
   "--",
-  "-D",
-  "warnings",
+  "-Dwarnings",
 ]
 
 [[repos.hooks]]
@@ -55,8 +54,7 @@ args = [
   "--all-features",
   "--no-deps",
   "--locked",
-  "--config",
-  'build.rustdocflags=["-Dwarnings"]',
+  '--config=build.rustdocflags=["-Dwarnings"]',
 ]
 
 [[repos.hooks]]
