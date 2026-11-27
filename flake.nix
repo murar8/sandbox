@@ -30,6 +30,7 @@
         devShells.default = pkgs.mkShell {
           packages = [
             rustToolchain
+            pkgs.cargo-llvm-cov
             pkgs.cloud-hypervisor
             pkgs.nixfmt
             pkgs.prek

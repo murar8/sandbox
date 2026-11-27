@@ -58,6 +58,23 @@ args = [
 ]
 
 [[repos.hooks]]
+id = "cargo-llvm-cov"
+name = "cargo llvm-cov"
+language = "system"
+entry = "cargo llvm-cov"
+types_or = ["rust", "toml"]
+pass_filenames = false
+args = [
+  "--workspace",
+  "--all-targets",
+  "--all-features",
+  "--locked",
+  "--summary-only",
+  "--fail-under-regions=100",
+  '--ignore-filename-regex=/(main|lib)\.rs$',
+]
+
+[[repos.hooks]]
 id = "tombi-format"
 name = "tombi-format"
 language = "system"
