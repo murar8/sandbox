@@ -4,6 +4,10 @@ use std::{collections::BTreeMap, path::PathBuf, str::FromStr};
 pub enum ParseShareError {
     #[error("duplicate option `{0}`")]
     DuplicateOption(String),
+    #[error("empty key in `{0}`")]
+    EmptyKey(String),
+    #[error("empty option")]
+    EmptyOption,
     #[error("empty value in `{0}`")]
     EmptyValue(String),
     #[error("missing option `{0}`")]
@@ -78,7 +82,9 @@ fn parse_options(s: &str) -> Result<BTreeMap<String, OptionValue>, ParseShareErr
         .map(|option| option.replace('\0', ","))
         .try_fold(BTreeMap::new(), |mut options, option| {
             let (key, value) = match option.split_once('=') {
+                None if option.is_empty() => return Err(ParseShareError::EmptyOption),
                 None => (option.clone(), OptionValue::Flag),
+                Some(("", _)) => return Err(ParseShareError::EmptyKey(option)),
                 Some((_, "")) => return Err(ParseShareError::EmptyValue(option)),
                 Some((key, value)) => (key.to_owned(), OptionValue::Value(value.into())),
             };
@@ -87,4 +93,44 @@ fn parse_options(s: &str) -> Result<BTreeMap<String, OptionValue>, ParseShareErr
                 Some(_) => Err(ParseShareError::DuplicateOption(key)),
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::Share;
+
+    #[test]
+    fn parses_readonly_with_escaped_comma_and_equals() {
+        let share = "path=/a=,,b,tag=t,readonly".parse::<Share>().unwrap();
+        assert_eq!(share.path, Path::new("/a=,b"));
+        assert!(share.readonly);
+        assert_eq!(share.tag, "t");
+    }
+
+    #[test]
+    fn parses_without_readonly() {
+        let share = "path=/a,tag=t".parse::<Share>().unwrap();
+        assert_eq!(share.path, Path::new("/a"));
+        assert!(!share.readonly);
+        assert_eq!(share.tag, "t");
+    }
+
+    #[test]
+    fn rejects_invalid() {
+        for (input, error) in [
+            ("tag=a,tag=b", "duplicate option `tag`"),
+            ("path=/a,=x", "empty key in `=x`"),
+            ("path=/a,tag=t,", "empty option"),
+            ("path=", "empty value in `path=`"),
+            ("tag=t", "missing option `path`"),
+            ("path=/a,tag", "option `tag` requires a value"),
+            ("path=/a,readonly=x", "option `readonly` takes no value"),
+            ("path=/a,tag=t,x", "unknown option `x`"),
+        ] {
+            let actual = input.parse::<Share>().unwrap_err().to_string();
+            assert_eq!(actual, error, "input: {input}");
+        }
+    }
 }

@@ -1,20 +1,13 @@
 #![warn(unnameable_types)]
 
-use std::{
-    io,
-    os::{fd::AsRawFd as _, unix::net::UnixListener},
-    panic,
-    path::PathBuf,
-    process::{ExitStatus, Stdio},
-};
+mod command;
+mod forward;
+mod join;
 
-use command_fds::CommandFdExt as _;
+use std::{io, os::unix::net::UnixListener, path::PathBuf, process::ExitStatus};
+
 use tempfile::TempDir;
-use tokio::{
-    io::{AsyncBufReadExt as _, BufReader},
-    process::{Child, ChildStderr, Command},
-    task::JoinHandle,
-};
+use tokio::{process::Child, task::JoinHandle};
 use tracing::Instrument as _;
 
 /// File name of the vhost-user socket inside the private directory.
@@ -50,25 +43,12 @@ impl Virtiofsd {
     pub fn spawn(config: &Config) -> io::Result<Self> {
         let dir = tempfile::tempdir()?;
         let listener = UnixListener::bind(dir.path().join(SOCKET))?;
-        let mut command = Command::new("virtiofsd");
-        command
-            .arg("--shared-dir")
-            .arg(&config.shared_dir)
-            .arg(format!("--fd={}", listener.as_raw_fd()))
-            .preserved_fds(vec![listener.into()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        if config.readonly {
-            command.arg("--readonly");
-        }
-        let mut child = command.spawn()?;
+        let mut child = command::command(config, listener).spawn()?;
         let stderr = child.stderr.take().expect("stderr is piped");
         Ok(Self {
             child,
             dir,
-            forwarder: tokio::spawn(forward(stderr).in_current_span()),
+            forwarder: tokio::spawn(forward::forward(stderr).in_current_span()),
         })
     }
 
@@ -79,43 +59,7 @@ impl Virtiofsd {
     /// Returns an error if waiting on the virtiofsd process or the log forwarder fails.
     pub async fn wait(mut self) -> io::Result<ExitStatus> {
         let status = self.child.wait().await?;
-        match self.forwarder.await {
-            Ok(()) => Ok(status),
-            Err(e) => match e.try_into_panic() {
-                Ok(payload) => panic::resume_unwind(payload),
-                Err(e) => Err(e.into()),
-            },
-        }
-    }
-}
-
-/// Forwards virtiofsd stderr lines (`[<ts> <LEVEL> <target>] <message>`) to tracing.
-async fn forward(stderr: ChildStderr) {
-    let mut stderr = BufReader::new(stderr);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match stderr.read_until(b'\n', &mut buf).await {
-            Ok(0) => return,
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(%error, "failed to read stderr");
-                return;
-            }
-        }
-        let line = String::from_utf8_lossy(&buf);
-        let line = line.trim_end();
-        let (level, message) = line
-            .strip_prefix('[')
-            .and_then(|rest| rest.split_once("] "))
-            .and_then(|(header, message)| Some((header.split_whitespace().nth(1)?, message)))
-            .unwrap_or(("INFO", line));
-        match level {
-            "ERROR" => tracing::error!("{message}"),
-            "WARN" => tracing::warn!("{message}"),
-            "DEBUG" => tracing::debug!("{message}"),
-            "TRACE" => tracing::trace!("{message}"),
-            _ => tracing::info!("{message}"),
-        }
+        join::join(self.forwarder).await?;
+        Ok(status)
     }
 }

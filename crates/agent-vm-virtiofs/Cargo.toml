@@ -8,5 +8,10 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "rt"] }
 tracing.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
+tokio-test.workspace = true
+tracing-mock.workspace = true
+
 [lints]
 workspace = true
