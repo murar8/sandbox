@@ -157,50 +157,31 @@ mod tests {
         async fn wait(self) -> io::Result<ExitStatus> {
             let path = self.0.to_str().unwrap();
             let behavior = match path.strip_prefix("yield:") {
+                None => path,
                 Some(behavior) => {
                     task::yield_now().await;
                     behavior
                 }
-                None => path,
             };
             match behavior {
                 "hang" => future::pending().await,
                 "wait-fails" => Err(io::Error::other("wait")),
-                status => Ok(ExitStatus::from_raw(
-                    status.parse().expect("raw wait status"),
-                )),
+                status => {
+                    let raw = status.parse().expect("raw wait status");
+                    Ok(ExitStatus::from_raw(raw))
+                }
             }
         }
     }
 
-    /// Instance asserting it is spawned with the config of [`CONFIG_ARGS`], then exiting
+    /// Instance asserting it is spawned with [`expected_config`], then exiting
     /// successfully.
     struct InstanceAssertConfig;
 
     impl Instance for InstanceAssertConfig {
         #[expect(clippy::panic_in_result_fn, reason = "asserts its input")]
         fn spawn(config: &sandbox_vmm::Config) -> io::Result<Self> {
-            assert_eq!(
-                config,
-                &sandbox_vmm::Config {
-                    cpus: NonZeroUsize::new(2).unwrap(),
-                    initrd: "i".into(),
-                    kernel: "k".into(),
-                    kernel_args: vec!["a".into(), "b".into()],
-                    memory_mib: 64,
-                    qemu: "q".into(),
-                    shares: vec![
-                        Share {
-                            socket: "hang/rw".into(),
-                            tag: "a".into(),
-                        },
-                        Share {
-                            socket: "hang/ro".into(),
-                            tag: "b".into(),
-                        },
-                    ],
-                }
-            );
+            assert_eq!(config, &expected_config());
             Ok(Self)
         }
 
@@ -225,14 +206,34 @@ mod tests {
             let mock = Mock::new(&config.shared_dir)?;
             tracing::info!("spawned");
             let mode = if config.readonly { "ro" } else { "rw" };
-            Ok(Self {
-                mock,
-                socket: config.shared_dir.join(mode),
-            })
+            let socket = config.shared_dir.join(mode);
+            Ok(Self { mock, socket })
         }
 
         fn wait(self) -> impl Future<Output = io::Result<ExitStatus>> + Send {
             self.mock.wait()
+        }
+    }
+
+    /// Config expected from [`CONFIG_ARGS`].
+    fn expected_config() -> sandbox_vmm::Config {
+        sandbox_vmm::Config {
+            cpus: NonZeroUsize::new(2).unwrap(),
+            initrd: "i".into(),
+            kernel: "k".into(),
+            kernel_args: vec!["a".into(), "b".into()],
+            memory_mib: 64,
+            qemu: "q".into(),
+            shares: vec![
+                Share {
+                    socket: "hang/rw".into(),
+                    tag: "a".into(),
+                },
+                Share {
+                    socket: "hang/ro".into(),
+                    tag: "b".into(),
+                },
+            ],
         }
     }
 
@@ -292,10 +293,9 @@ mod tests {
     #[tokio::test]
     async fn fails_without_exit_code() {
         let err = run_mock(&["--qemu=4991"]).await.unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "instance has no exit code or signal: stopped (not terminated) by signal: 19 (SIGSTOP)"
-        );
+        let message =
+            "instance has no exit code or signal: stopped (not terminated) by signal: 19 (SIGSTOP)";
+        assert_eq!(err.to_string(), message);
         assert_matches!(err, Error::NoExitCode(status) if status.into_raw() == 4991);
     }
 
