@@ -6,7 +6,7 @@ use std::{io, num::NonZeroUsize, path::PathBuf, process::ExitStatus};
 
 use tokio::process::Child;
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Config {
     pub cpus: NonZeroUsize,
     pub initrd: PathBuf,
@@ -17,35 +17,42 @@ pub struct Config {
     pub shares: Vec<Share>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Share {
     pub socket: PathBuf,
     pub tag: String,
 }
 
-#[derive(Debug)]
-pub struct Instance {
-    child: Child,
-}
-
-impl Instance {
-    /// Spawns a QEMU microVM.
+/// A running microVM.
+pub trait Instance: Sized {
+    /// Spawns a microVM.
     ///
     /// # Errors
     ///
-    /// Returns an error if QEMU fails to start.
-    pub fn spawn(config: &Config) -> io::Result<Self> {
-        Ok(Self {
-            child: command::command(config).spawn()?,
-        })
-    }
+    /// Returns an error if the microVM fails to start.
+    fn spawn(config: &Config) -> io::Result<Self>;
 
     /// Waits for the microVM to exit.
     ///
     /// # Errors
     ///
-    /// Returns an error if waiting on the QEMU process fails.
-    pub async fn wait(&mut self) -> io::Result<ExitStatus> {
+    /// Returns an error if waiting on the microVM fails.
+    fn wait(self) -> impl Future<Output = io::Result<ExitStatus>> + Send;
+}
+
+/// A QEMU microVM process. Killed on drop.
+#[derive(Debug)]
+pub struct Qemu {
+    child: Child,
+}
+
+impl Instance for Qemu {
+    fn spawn(config: &Config) -> io::Result<Self> {
+        let child = command::command(config).spawn()?;
+        Ok(Self { child })
+    }
+
+    async fn wait(mut self) -> io::Result<ExitStatus> {
         self.child.wait().await
     }
 }
