@@ -2,11 +2,11 @@
 
 mod command;
 
-use std::{io, num::NonZeroUsize, path::PathBuf, process::ExitStatus};
+use std::{io, num::NonZeroUsize, os::fd::OwnedFd, path::PathBuf, process::ExitStatus};
 
 use tokio::process::Child;
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct Config {
     pub cpus: NonZeroUsize,
     pub disks: Vec<Disk>,
@@ -14,6 +14,7 @@ pub struct Config {
     pub kernel: PathBuf,
     pub kernel_args: Vec<String>,
     pub memory_mib: u32,
+    pub networks: Vec<Network>,
     pub qemu: PathBuf,
     pub shares: Vec<Share>,
 }
@@ -33,6 +34,14 @@ pub enum Format {
     Raw,
 }
 
+/// A guest NIC.
+#[derive(Debug)]
+pub struct Network {
+    /// Connected stream socket carrying the NIC's Ethernet frames, each prefixed by its length as a
+    /// 32-bit big-endian integer.
+    pub fd: OwnedFd,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct Share {
     pub socket: PathBuf,
@@ -41,12 +50,12 @@ pub struct Share {
 
 /// A running microVM.
 pub trait Instance: Sized {
-    /// Spawns a microVM.
+    /// Spawns a microVM, consuming the backends of `config`.
     ///
     /// # Errors
     ///
     /// Returns an error if the microVM fails to start.
-    fn spawn(config: &Config) -> io::Result<Self>;
+    fn spawn(config: Config) -> io::Result<Self>;
 
     /// Waits for the microVM to exit.
     ///
@@ -63,7 +72,8 @@ pub struct Qemu {
 }
 
 impl Instance for Qemu {
-    fn spawn(config: &Config) -> io::Result<Self> {
+    /// Closes the parent's copies of the network fds once QEMU has inherited them.
+    fn spawn(config: Config) -> io::Result<Self> {
         let child = command::command(config).spawn()?;
         Ok(Self { child })
     }

@@ -47,10 +47,11 @@ where
         kernel: args.kernel,
         kernel_args: args.kernel_args,
         memory_mib: args.memory_mib,
+        networks: vec![],
         qemu: args.qemu,
         shares: vmm_shares,
     };
-    let instance = I::spawn(&config).map_err(Error::SpawnInstance)?;
+    let instance = I::spawn(config).map_err(Error::SpawnInstance)?;
     // Remaining processes are killed on drop.
     let daemons = daemons
         .into_iter()
@@ -152,7 +153,7 @@ mod tests {
     }
 
     impl Instance for Mock {
-        fn spawn(config: &sandbox_vmm::Config) -> io::Result<Self> {
+        fn spawn(config: sandbox_vmm::Config) -> io::Result<Self> {
             Self::new(&config.qemu)
         }
 
@@ -176,14 +177,51 @@ mod tests {
         }
     }
 
-    /// Instance asserting it is spawned with [`expected_config`], then exiting
+    /// Instance asserting it is spawned with the config of [`CONFIG_ARGS`], then exiting
     /// successfully.
     struct InstanceAssertConfig;
 
     impl Instance for InstanceAssertConfig {
         #[expect(clippy::panic_in_result_fn, reason = "asserts its input")]
-        fn spawn(config: &sandbox_vmm::Config) -> io::Result<Self> {
-            assert_eq!(config, &expected_config());
+        fn spawn(
+            sandbox_vmm::Config {
+                cpus,
+                disks,
+                initrd,
+                kernel,
+                kernel_args,
+                memory_mib,
+                networks,
+                qemu,
+                shares,
+            }: sandbox_vmm::Config,
+        ) -> io::Result<Self> {
+            // Destructured so that new fields must be asserted.
+            let disk = Disk {
+                format: Format::Raw,
+                id: None,
+                path: "d".into(),
+                readonly: false,
+            };
+            let expected_shares = [
+                Share {
+                    socket: "hang/rw".into(),
+                    tag: "a".into(),
+                },
+                Share {
+                    socket: "hang/ro".into(),
+                    tag: "b".into(),
+                },
+            ];
+            assert_eq!(cpus, NonZeroUsize::new(2).unwrap());
+            assert_eq!(disks, &[disk]);
+            assert_eq!(initrd, Path::new("i"));
+            assert_eq!(kernel, Path::new("k"));
+            assert_eq!(kernel_args, &["a", "b"]);
+            assert_eq!(memory_mib, 64);
+            assert!(networks.is_empty(), "unexpected networks");
+            assert_eq!(qemu, Path::new("q"));
+            assert_eq!(shares, &expected_shares);
             Ok(Self)
         }
 
@@ -214,35 +252,6 @@ mod tests {
 
         fn wait(self) -> impl Future<Output = io::Result<ExitStatus>> + Send {
             self.mock.wait()
-        }
-    }
-
-    /// Config expected from [`CONFIG_ARGS`].
-    fn expected_config() -> sandbox_vmm::Config {
-        let disk = Disk {
-            format: Format::Raw,
-            id: None,
-            path: "d".into(),
-            readonly: false,
-        };
-        sandbox_vmm::Config {
-            cpus: NonZeroUsize::new(2).unwrap(),
-            disks: vec![disk],
-            initrd: "i".into(),
-            kernel: "k".into(),
-            kernel_args: vec!["a".into(), "b".into()],
-            memory_mib: 64,
-            qemu: "q".into(),
-            shares: vec![
-                Share {
-                    socket: "hang/rw".into(),
-                    tag: "a".into(),
-                },
-                Share {
-                    socket: "hang/ro".into(),
-                    tag: "b".into(),
-                },
-            ],
         }
     }
 

@@ -1,9 +1,12 @@
+use std::os::fd::AsRawFd as _;
+
+use command_fds::CommandFdExt as _;
 use tokio::process::Command;
 
-use crate::{Config, Disk, Format, Share};
+use crate::{Config, Disk, Format, Network, Share};
 
-/// Builds the QEMU command for a microVM.
-pub fn command(config: &Config) -> Command {
+/// Builds the QEMU command for a microVM, which owns the network fds until dropped.
+pub fn command(config: Config) -> Command {
     let cmdline = format!("console=hvc0 panic=-1 {}", config.kernel_args.join(" "));
     let memory = format!("{}M", config.memory_mib);
     let memory_backend = format!("memory-backend-memfd,id=mem,size={memory},share=on");
@@ -34,6 +37,15 @@ pub fn command(config: &Config) -> Command {
         command
             .args(["-blockdev", &blockdev(i, disk)])
             .args(["-device", &device(i, disk)]);
+    }
+    for (i, Network { fd }) in config.networks.into_iter().enumerate() {
+        let raw = fd.as_raw_fd();
+        let netdev = format!("stream,id=net{i},server=off,addr.type=fd,addr.str={raw}");
+        let device = format!("virtio-net-device,netdev=net{i}");
+        command
+            .args(["-netdev", &netdev])
+            .args(["-device", &device])
+            .preserved_fds(vec![fd]);
     }
     for (i, Share { socket, tag }) in config.shares.iter().enumerate() {
         let chardev = format!("socket,id=fs{i},path={}", escape(&socket.to_string_lossy()));
@@ -80,10 +92,28 @@ fn escape(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
+    use std::{
+        num::NonZeroUsize,
+        os::{fd::AsRawFd as _, unix::net::UnixStream},
+    };
 
-    use super::{blockdev, command, device};
-    use crate::{Config, Disk, Format, Share};
+    use super::command;
+    use crate::{Config, Disk, Format, Network, Share};
+
+    /// Config without devices.
+    fn config() -> Config {
+        Config {
+            cpus: NonZeroUsize::new(2).unwrap(),
+            disks: vec![],
+            initrd: "i".into(),
+            kernel: "k".into(),
+            kernel_args: vec!["a".into(), "b".into()],
+            memory_mib: 64,
+            networks: vec![],
+            qemu: "q".into(),
+            shares: vec![],
+        }
+    }
 
     /// Writable raw disk at `/d`, without an id.
     fn disk() -> Disk {
@@ -95,75 +125,33 @@ mod tests {
         }
     }
 
-    #[test]
-    fn builds_blockdev_qcow2() {
-        let disk = Disk {
-            format: Format::Qcow2,
-            ..disk()
-        };
-        assert_eq!(
-            blockdev(0, &disk),
-            "driver=qcow2,node-name=disk0,file.driver=file,file.filename=/d"
-        );
+    fn args(config: Config) -> Vec<String> {
+        let command = command(config);
+        let args = command.as_std().get_args();
+        args.map(|arg| arg.to_str().unwrap().to_owned()).collect()
     }
 
-    #[test]
-    fn builds_blockdev_escaped_path() {
-        let disk = Disk {
-            path: "/d,0".into(),
-            ..disk()
-        };
-        assert_eq!(
-            blockdev(0, &disk),
-            "driver=raw,node-name=disk0,file.driver=file,file.filename=/d,,0"
-        );
+    /// Arguments of `config` after those of [`config()`], which must come first.
+    fn device_args(config: Config) -> Vec<String> {
+        let base = args(self::config());
+        let all = args(config);
+        let devices = all
+            .strip_prefix(base.as_slice())
+            .expect("base arguments first");
+        devices.to_vec()
     }
 
-    #[test]
-    fn builds_blockdev_readonly() {
-        let disk = Disk {
-            readonly: true,
-            ..disk()
-        };
-        assert_eq!(
-            blockdev(0, &disk),
-            "driver=raw,node-name=disk0,file.driver=file,file.filename=/d,read-only=on"
-        );
-    }
-
-    #[test]
-    fn builds_device_with_id() {
-        let disk = Disk {
-            id: Some("d,0".into()),
-            ..disk()
-        };
-        assert_eq!(
-            device(0, &disk),
-            "virtio-blk-device,drive=disk0,serial=d,,0"
-        );
+    /// Arguments of a config with only `disk`.
+    fn disk_args(disk: Disk) -> Vec<String> {
+        device_args(Config {
+            disks: vec![disk],
+            ..config()
+        })
     }
 
     #[test]
     fn builds_command() {
-        let command = command(&Config {
-            cpus: NonZeroUsize::new(2).unwrap(),
-            disks: vec![disk(), disk()],
-            initrd: "i".into(),
-            kernel: "k".into(),
-            kernel_args: vec!["a".into(), "b".into()],
-            memory_mib: 64,
-            qemu: "q".into(),
-            shares: vec![
-                Share {
-                    socket: "/s,0".into(),
-                    tag: "t,0".into(),
-                },
-                Share {
-                    socket: "/s1".into(),
-                    tag: "t1".into(),
-                },
-            ],
-        });
+        let command = command(config());
         assert!(command.get_kill_on_drop());
         let command = command.as_std();
         assert_eq!(command.get_program(), "q");
@@ -202,6 +190,19 @@ mod tests {
                 "virtio-serial-device",
                 "-device",
                 "virtconsole,chardev=con0",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_disks() {
+        let config = Config {
+            disks: vec![disk(), disk()],
+            ..config()
+        };
+        assert_eq!(
+            device_args(config),
+            [
                 "-blockdev",
                 "driver=raw,node-name=disk0,file.driver=file,file.filename=/d",
                 "-device",
@@ -210,6 +211,125 @@ mod tests {
                 "driver=raw,node-name=disk1,file.driver=file,file.filename=/d",
                 "-device",
                 "virtio-blk-device,drive=disk1",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_qcow2_disk() {
+        let disk = Disk {
+            format: Format::Qcow2,
+            ..disk()
+        };
+        assert_eq!(
+            disk_args(disk),
+            [
+                "-blockdev",
+                "driver=qcow2,node-name=disk0,file.driver=file,file.filename=/d",
+                "-device",
+                "virtio-blk-device,drive=disk0",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_disk_with_escaped_path() {
+        let disk = Disk {
+            path: "/d,0".into(),
+            ..disk()
+        };
+        assert_eq!(
+            disk_args(disk),
+            [
+                "-blockdev",
+                "driver=raw,node-name=disk0,file.driver=file,file.filename=/d,,0",
+                "-device",
+                "virtio-blk-device,drive=disk0",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_readonly_disk() {
+        let disk = Disk {
+            readonly: true,
+            ..disk()
+        };
+        assert_eq!(
+            disk_args(disk),
+            [
+                "-blockdev",
+                "driver=raw,node-name=disk0,file.driver=file,file.filename=/d,read-only=on",
+                "-device",
+                "virtio-blk-device,drive=disk0",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_disk_with_escaped_id() {
+        let disk = Disk {
+            id: Some("d,0".into()),
+            ..disk()
+        };
+        assert_eq!(
+            disk_args(disk),
+            [
+                "-blockdev",
+                "driver=raw,node-name=disk0,file.driver=file,file.filename=/d",
+                "-device",
+                "virtio-blk-device,drive=disk0,serial=d,,0",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_networks() {
+        let (fd0, _peer0) = UnixStream::pair().unwrap();
+        let (fd1, _peer1) = UnixStream::pair().unwrap();
+        let netdev0 = format!(
+            "stream,id=net0,server=off,addr.type=fd,addr.str={}",
+            fd0.as_raw_fd()
+        );
+        let netdev1 = format!(
+            "stream,id=net1,server=off,addr.type=fd,addr.str={}",
+            fd1.as_raw_fd()
+        );
+        let config = Config {
+            networks: vec![Network { fd: fd0.into() }, Network { fd: fd1.into() }],
+            ..config()
+        };
+        assert_eq!(
+            device_args(config),
+            [
+                "-netdev",
+                &netdev0,
+                "-device",
+                "virtio-net-device,netdev=net0",
+                "-netdev",
+                &netdev1,
+                "-device",
+                "virtio-net-device,netdev=net1",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_shares() {
+        let shares = vec![
+            Share {
+                socket: "/s,0".into(),
+                tag: "t,0".into(),
+            },
+            Share {
+                socket: "/s1".into(),
+                tag: "t1".into(),
+            },
+        ];
+        let config = Config { shares, ..config() };
+        assert_eq!(
+            device_args(config),
+            [
                 "-chardev",
                 "socket,id=fs0,path=/s,,0",
                 "-device",

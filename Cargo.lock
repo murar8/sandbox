@@ -338,6 +338,7 @@ dependencies = [
 name = "sandbox-vmm"
 version = "0.0.0"
 dependencies = [
+ "command-fds",
  "tokio",
 ]
 

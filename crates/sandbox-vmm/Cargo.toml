@@ -3,6 +3,7 @@ name = "sandbox-vmm"
 edition.workspace = true
 
 [dependencies]
+command-fds = { workspace = true, features = ["tokio"] }
 tokio = { workspace = true, features = ["process"] }
 
 [lints]
