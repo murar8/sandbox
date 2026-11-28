@@ -42,6 +42,7 @@ where
     }
     let config = sandbox_vmm::Config {
         cpus: args.cpus,
+        disks: args.disks,
         initrd: args.initrd,
         kernel: args.kernel,
         kernel_args: args.kernel_args,
@@ -104,7 +105,7 @@ mod tests {
     };
 
     use sandbox_virtiofs::Daemon;
-    use sandbox_vmm::{Instance, Share};
+    use sandbox_vmm::{Disk, Format, Instance, Share};
     use tokio::task;
     use tracing::{
         Dispatch,
@@ -119,6 +120,7 @@ mod tests {
     /// Arguments matching the config asserted by [`InstanceAssertConfig`].
     const CONFIG_ARGS: &[&str] = &[
         "--cpus=2",
+        "--disk=path=d,format=raw",
         "--kernel-arg=a",
         "--kernel-arg=b",
         "--memory-mib=64",
@@ -217,8 +219,15 @@ mod tests {
 
     /// Config expected from [`CONFIG_ARGS`].
     fn expected_config() -> sandbox_vmm::Config {
+        let disk = Disk {
+            format: Format::Raw,
+            id: None,
+            path: "d".into(),
+            readonly: false,
+        };
         sandbox_vmm::Config {
             cpus: NonZeroUsize::new(2).unwrap(),
+            disks: vec![disk],
             initrd: "i".into(),
             kernel: "k".into(),
             kernel_args: vec!["a".into(), "b".into()],

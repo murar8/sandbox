@@ -1,6 +1,6 @@
 use tokio::process::Command;
 
-use crate::{Config, Share};
+use crate::{Config, Disk, Format, Share};
 
 /// Builds the QEMU command for a microVM.
 pub fn command(config: &Config) -> Command {
@@ -30,15 +30,47 @@ pub fn command(config: &Config) -> Command {
         .args(["-device", "virtio-serial-device"])
         .args(["-device", "virtconsole,chardev=con0"])
         .kill_on_drop(true);
+    for (i, disk) in config.disks.iter().enumerate() {
+        command
+            .args(["-blockdev", &blockdev(i, disk)])
+            .args(["-device", &device(i, disk)]);
+    }
     for (i, Share { socket, tag }) in config.shares.iter().enumerate() {
-        let socket = escape(&socket.to_string_lossy());
-        let chardev = format!("socket,id=fs{i},path={socket}");
+        let chardev = format!("socket,id=fs{i},path={}", escape(&socket.to_string_lossy()));
         let device = format!("vhost-user-fs-device,chardev=fs{i},tag={}", escape(tag));
         command
             .args(["-chardev", &chardev])
             .args(["-device", &device]);
     }
     command
+}
+
+/// Builds the `-blockdev` value of the `i`th disk.
+fn blockdev(i: usize, disk: &Disk) -> String {
+    let driver = match disk.format {
+        Format::Qcow2 => "qcow2",
+        Format::Raw => "raw",
+    };
+    let path = escape(&disk.path.to_string_lossy());
+    let mut options = vec![
+        format!("driver={driver}"),
+        format!("node-name=disk{i}"),
+        "file.driver=file".into(),
+        format!("file.filename={path}"),
+    ];
+    if disk.readonly {
+        options.push("read-only=on".into());
+    }
+    options.join(",")
+}
+
+/// Builds the `-device` value of the `i`th disk.
+fn device(i: usize, disk: &Disk) -> String {
+    let mut options = vec!["virtio-blk-device".into(), format!("drive=disk{i}")];
+    if let Some(id) = &disk.id {
+        options.push(format!("serial={}", escape(id)));
+    }
+    options.join(",")
 }
 
 /// Escapes a QEMU option value by doubling commas.
@@ -50,13 +82,72 @@ fn escape(value: &str) -> String {
 mod tests {
     use std::num::NonZeroUsize;
 
-    use super::command;
-    use crate::{Config, Share};
+    use super::{blockdev, command, device};
+    use crate::{Config, Disk, Format, Share};
+
+    /// Writable raw disk at `/d`, without an id.
+    fn disk() -> Disk {
+        Disk {
+            format: Format::Raw,
+            id: None,
+            path: "/d".into(),
+            readonly: false,
+        }
+    }
+
+    #[test]
+    fn builds_blockdev_qcow2() {
+        let disk = Disk {
+            format: Format::Qcow2,
+            ..disk()
+        };
+        assert_eq!(
+            blockdev(0, &disk),
+            "driver=qcow2,node-name=disk0,file.driver=file,file.filename=/d"
+        );
+    }
+
+    #[test]
+    fn builds_blockdev_escaped_path() {
+        let disk = Disk {
+            path: "/d,0".into(),
+            ..disk()
+        };
+        assert_eq!(
+            blockdev(0, &disk),
+            "driver=raw,node-name=disk0,file.driver=file,file.filename=/d,,0"
+        );
+    }
+
+    #[test]
+    fn builds_blockdev_readonly() {
+        let disk = Disk {
+            readonly: true,
+            ..disk()
+        };
+        assert_eq!(
+            blockdev(0, &disk),
+            "driver=raw,node-name=disk0,file.driver=file,file.filename=/d,read-only=on"
+        );
+    }
+
+    #[test]
+    fn builds_device_with_id() {
+        let disk = Disk {
+            id: Some("d,0".into()),
+            ..disk()
+        };
+        assert_eq!(
+            device(0, &disk),
+            "virtio-blk-device,drive=disk0,serial=d,,0"
+        );
+    }
 
     #[test]
     fn builds_command() {
         let command = command(&Config {
             cpus: NonZeroUsize::new(2).unwrap(),
+            disks: vec![disk(), disk()],
             initrd: "i".into(),
             kernel: "k".into(),
             kernel_args: vec!["a".into(), "b".into()],
@@ -111,6 +202,14 @@ mod tests {
                 "virtio-serial-device",
                 "-device",
                 "virtconsole,chardev=con0",
+                "-blockdev",
+                "driver=raw,node-name=disk0,file.driver=file,file.filename=/d",
+                "-device",
+                "virtio-blk-device,drive=disk0",
+                "-blockdev",
+                "driver=raw,node-name=disk1,file.driver=file,file.filename=/d",
+                "-device",
+                "virtio-blk-device,drive=disk1",
                 "-chardev",
                 "socket,id=fs0,path=/s,,0",
                 "-device",

@@ -1,14 +1,19 @@
 use std::{collections::HashSet, ffi::OsString, num::NonZeroUsize, path::PathBuf, thread};
 
 use clap::{CommandFactory as _, Parser, error::ErrorKind};
+use sandbox_vmm::Disk;
 
-use crate::share::Share;
+use crate::{disk, share::Share};
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
     /// Number of vCPUs.
     #[arg(long, default_value_t = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))]
     pub cpus: NonZeroUsize,
+    /// Disk image: `path=<file>,format=<raw|qcow2>[,id=<id>][,readonly]`, `,,` for a literal comma
+    /// (repeatable). `id` exposes it in the guest as `/dev/disk/by-id/virtio-<id>`.
+    #[arg(long = "disk", value_parser = disk::parse)]
+    pub disks: Vec<Disk>,
     /// Initrd image.
     #[arg(long)]
     pub initrd: PathBuf,
@@ -31,24 +36,19 @@ pub struct Args {
 }
 
 impl Args {
-    /// Parses arguments, failing on duplicate share tags.
+    /// Parses arguments, failing on duplicate share tags or disk ids.
     ///
     /// # Errors
     ///
-    /// Returns an error on invalid arguments or duplicate share tags.
+    /// Returns an error on invalid arguments, duplicate share tags or duplicate disk ids.
     pub fn try_parse_from<I>(itr: I) -> Result<Self, clap::Error>
     where
         I: IntoIterator<Item: Into<OsString> + Clone>,
     {
         let Cli { args } = Cli::try_parse_from(itr)?;
-        let mut tags = HashSet::new();
-        match args.shares.iter().find(|s| !tags.insert(&s.tag)) {
-            None => Ok(args),
-            Some(share) => {
-                let message = format!("duplicate share tag `{}`", share.tag);
-                Err(Cli::command().error(ErrorKind::ValueValidation, message))
-            }
-        }
+        unique("share tag", args.shares.iter().map(|s| s.tag.as_str()))?;
+        unique("disk id", args.disks.iter().filter_map(|d| d.id.as_deref()))?;
+        Ok(args)
     }
 }
 
@@ -57,6 +57,18 @@ impl Args {
 struct Cli {
     #[command(flatten)]
     args: Args,
+}
+
+/// Fails on the first of `values` seen twice, naming it as a `kind`.
+fn unique<'a>(kind: &str, values: impl IntoIterator<Item = &'a str>) -> Result<(), clap::Error> {
+    let mut seen = HashSet::new();
+    match values.into_iter().find(|value| !seen.insert(*value)) {
+        None => Ok(()),
+        Some(value) => {
+            let message = format!("duplicate {kind} `{value}`");
+            Err(Cli::command().error(ErrorKind::ValueValidation, message))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -83,6 +95,8 @@ mod tests {
     #[test]
     fn parses() {
         let args = parse(&[
+            "--disk=path=/a,format=raw,id=a",
+            "--disk=path=/b,format=raw",
             "--kernel-arg=a",
             "--kernel-arg=b",
             "--share=path=/a,tag=a",
@@ -90,6 +104,12 @@ mod tests {
         ]);
         let cpus = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
         assert_eq!(args.cpus, cpus);
+        let paths: Vec<_> = args
+            .disks
+            .iter()
+            .map(|d| d.path.to_str().unwrap())
+            .collect();
+        assert_eq!(paths, ["/a", "/b"]);
         assert_eq!(args.initrd, Path::new("i"));
         assert_eq!(args.kernel, Path::new("k"));
         assert_eq!(args.kernel_args, ["a", "b"]);
@@ -104,6 +124,24 @@ mod tests {
         let err = parse_err(&["--share=path=/a,tag=t", "--share=path=/b,tag=t"]);
         assert_eq!(err.kind(), ErrorKind::ValueValidation);
         assert!(err.to_string().contains("duplicate share tag `t`"));
+    }
+
+    #[test]
+    fn rejects_duplicate_disk_ids() {
+        let err = parse_err(&[
+            "--disk=path=/a,format=raw,id=d",
+            "--disk=path=/b,format=raw",
+            "--disk=path=/c,format=raw,id=d",
+        ]);
+        assert_eq!(err.kind(), ErrorKind::ValueValidation);
+        assert!(err.to_string().contains("duplicate disk id `d`"));
+    }
+
+    #[test]
+    fn rejects_invalid_disk() {
+        let err = parse_err(&["--disk=path=/a"]);
+        assert_eq!(err.kind(), ErrorKind::ValueValidation);
+        assert!(err.to_string().contains("missing option `format`"));
     }
 
     #[test]

@@ -13,6 +13,8 @@ pub enum Error {
     EmptyOption,
     #[error("empty value in `{0}`")]
     EmptyValue(String),
+    #[error("invalid value `{value}` for option `{key}`")]
+    InvalidValue { key: &'static str, value: String },
     #[error("missing option `{0}`")]
     MissingOption(&'static str),
     #[error("option `{0}` requires a value")]
@@ -46,13 +48,18 @@ impl Options {
         }
     }
 
+    /// Takes the value of an optional `key=value` option.
+    pub fn optional(&mut self, key: &'static str) -> Result<Option<String>, Error> {
+        match self.0.remove(key) {
+            None => Ok(None),
+            Some(None) => Err(Error::MissingValue(key)),
+            Some(Some(value)) => Ok(Some(value)),
+        }
+    }
+
     /// Takes the value of a required `key=value` option.
     pub fn required(&mut self, key: &'static str) -> Result<String, Error> {
-        match self.0.remove(key) {
-            None => Err(Error::MissingOption(key)),
-            Some(None) => Err(Error::MissingValue(key)),
-            Some(Some(value)) => Ok(value),
-        }
+        self.optional(key)?.ok_or(Error::MissingOption(key))
     }
 }
 
@@ -93,10 +100,12 @@ mod tests {
 
     #[test]
     fn parses_with_escaped_comma_and_equals() {
-        let mut options = "a=/x=,,y,b".parse::<Options>().unwrap();
+        let mut options = "a=/x=,,y,b,d=z".parse::<Options>().unwrap();
         assert_eq!(options.required("a").unwrap(), "/x=,y");
         assert!(options.flag("b").unwrap());
         assert!(!options.flag("c").unwrap());
+        assert_eq!(options.optional("d").unwrap().as_deref(), Some("z"));
+        assert_eq!(options.optional("e").unwrap(), None);
         options.finish().unwrap();
     }
 

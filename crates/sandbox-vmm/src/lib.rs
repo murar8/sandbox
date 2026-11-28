@@ -9,12 +9,28 @@ use tokio::process::Child;
 #[derive(Debug, Eq, PartialEq)]
 pub struct Config {
     pub cpus: NonZeroUsize,
+    pub disks: Vec<Disk>,
     pub initrd: PathBuf,
     pub kernel: PathBuf,
     pub kernel_args: Vec<String>,
     pub memory_mib: u32,
     pub qemu: PathBuf,
     pub shares: Vec<Share>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Disk {
+    pub format: Format,
+    /// Serial, exposed in the guest as `/dev/disk/by-id/virtio-<id>`.
+    pub id: Option<String>,
+    pub path: PathBuf,
+    pub readonly: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Format {
+    Qcow2,
+    Raw,
 }
 
 #[derive(Debug, Eq, PartialEq)]

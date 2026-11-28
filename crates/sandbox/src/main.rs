@@ -1,6 +1,7 @@
 #![warn(dead_code_pub_in_binary)]
 
 mod args;
+mod disk;
 mod exit_code;
 mod options;
 mod run;
