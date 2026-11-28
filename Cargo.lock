@@ -3,40 +3,6 @@
 version = 4
 
 [[package]]
-name = "agent-vm"
-version = "0.0.0"
-dependencies = [
- "agent-vm-virtiofs",
- "agent-vm-vmm",
- "clap",
- "futures-util",
- "thiserror",
- "tokio",
- "tracing",
- "tracing-mock",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "agent-vm-virtiofs"
-version = "0.0.0"
-dependencies = [
- "command-fds",
- "tempfile",
- "tokio",
- "tokio-test",
- "tracing",
- "tracing-mock",
-]
-
-[[package]]
-name = "agent-vm-vmm"
-version = "0.0.0"
-dependencies = [
- "tokio",
-]
-
-[[package]]
 name = "anstream"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -339,6 +305,40 @@ dependencies = [
  "libc",
  "linux-raw-sys",
  "windows-sys",
+]
+
+[[package]]
+name = "sandbox"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "futures-util",
+ "sandbox-virtiofs",
+ "sandbox-vmm",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-mock",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "sandbox-virtiofs"
+version = "0.0.0"
+dependencies = [
+ "command-fds",
+ "tempfile",
+ "tokio",
+ "tokio-test",
+ "tracing",
+ "tracing-mock",
+]
+
+[[package]]
+name = "sandbox-vmm"
+version = "0.0.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]

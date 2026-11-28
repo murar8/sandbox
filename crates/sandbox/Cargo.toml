@@ -1,12 +1,12 @@
 [package]
-name = "agent-vm"
+name = "sandbox"
 edition.workspace = true
 
 [dependencies]
-agent-vm-virtiofs = { path = "../agent-vm-virtiofs" }
-agent-vm-vmm = { path = "../agent-vm-vmm" }
 clap = { workspace = true, features = ["derive"] }
 futures-util = { workspace = true, features = ["alloc"] }
+sandbox-virtiofs = { path = "../sandbox-virtiofs" }
+sandbox-vmm = { path = "../sandbox-vmm" }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing.workspace = true

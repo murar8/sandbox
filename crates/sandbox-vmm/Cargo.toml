@@ -1,5 +1,5 @@
 [package]
-name = "agent-vm-vmm"
+name = "sandbox-vmm"
 edition.workspace = true
 
 [dependencies]

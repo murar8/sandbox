@@ -17,7 +17,7 @@ pub struct Args {
     pub kernel: PathBuf,
     /// Extra kernel command-line parameter (repeatable).
     #[arg(long = "kernel-arg")]
-    #[expect(clippy::struct_field_names, reason = "matches `agent_vm_vmm::Config`")]
+    #[expect(clippy::struct_field_names, reason = "matches `sandbox_vmm::Config`")]
     pub kernel_args: Vec<String>,
     /// Guest memory in MiB.
     #[arg(long, default_value_t = 512)]
@@ -69,7 +69,7 @@ mod tests {
     /// Parses the required arguments plus `extra`, with one iterator type so that coverage of the
     /// generic `try_parse_from` is not split across instantiations.
     fn try_parse(extra: &[&str]) -> Result<Args, clap::Error> {
-        Args::try_parse_from(["agent-vm", "--initrd=i", "--kernel=k"].iter().chain(extra))
+        Args::try_parse_from(["sandbox", "--initrd=i", "--kernel=k"].iter().chain(extra))
     }
 
     fn parse(extra: &[&str]) -> Args {

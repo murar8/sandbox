@@ -4,9 +4,9 @@ use std::{
     process::{ExitCode, ExitStatus},
 };
 
-use agent_vm_virtiofs::Daemon;
-use agent_vm_vmm::Instance;
 use futures_util::{TryStreamExt as _, stream::FuturesUnordered};
+use sandbox_virtiofs::Daemon;
+use sandbox_vmm::Instance;
 
 use crate::{args::Args, exit_code, share};
 
@@ -37,10 +37,10 @@ where
         let daemon = spawn_virtiofsd::<D>(&share)?;
         let socket = daemon.socket();
         let tag = share.tag.clone();
-        vmm_shares.push(agent_vm_vmm::Share { socket, tag });
+        vmm_shares.push(sandbox_vmm::Share { socket, tag });
         daemons.insert(share.tag, daemon);
     }
-    let config = agent_vm_vmm::Config {
+    let config = sandbox_vmm::Config {
         cpus: args.cpus,
         initrd: args.initrd,
         kernel: args.kernel,
@@ -69,7 +69,7 @@ fn spawn_virtiofsd<D>(share: &share::Share) -> Result<D, Error>
 where
     D: Daemon,
 {
-    D::spawn(&agent_vm_virtiofs::Config {
+    D::spawn(&sandbox_virtiofs::Config {
         readonly: share.readonly,
         shared_dir: share.path.clone(),
     })
@@ -103,8 +103,8 @@ mod tests {
         sync::LazyLock,
     };
 
-    use agent_vm_virtiofs::Daemon;
-    use agent_vm_vmm::{Instance, Share};
+    use sandbox_virtiofs::Daemon;
+    use sandbox_vmm::{Instance, Share};
     use tokio::task;
     use tracing::{
         Dispatch,
@@ -150,7 +150,7 @@ mod tests {
     }
 
     impl Instance for Mock {
-        fn spawn(config: &agent_vm_vmm::Config) -> io::Result<Self> {
+        fn spawn(config: &sandbox_vmm::Config) -> io::Result<Self> {
             Self::new(&config.qemu)
         }
 
@@ -179,10 +179,10 @@ mod tests {
 
     impl Instance for InstanceAssertConfig {
         #[expect(clippy::panic_in_result_fn, reason = "asserts its input")]
-        fn spawn(config: &agent_vm_vmm::Config) -> io::Result<Self> {
+        fn spawn(config: &sandbox_vmm::Config) -> io::Result<Self> {
             assert_eq!(
                 config,
-                &agent_vm_vmm::Config {
+                &sandbox_vmm::Config {
                     cpus: NonZeroUsize::new(2).unwrap(),
                     initrd: "i".into(),
                     kernel: "k".into(),
@@ -221,7 +221,7 @@ mod tests {
             self.socket.clone()
         }
 
-        fn spawn(config: &agent_vm_virtiofs::Config) -> io::Result<Self> {
+        fn spawn(config: &sandbox_virtiofs::Config) -> io::Result<Self> {
             let mock = Mock::new(&config.shared_dir)?;
             tracing::info!("spawned");
             let mode = if config.readonly { "ro" } else { "rw" };
@@ -239,7 +239,7 @@ mod tests {
     /// Parses `extra` arguments. Forces [`DISPATCHERS`], so call it before emitting anything.
     fn args(extra: &[&str]) -> Args {
         LazyLock::force(&DISPATCHERS);
-        Args::try_parse_from(["agent-vm", "--initrd=i", "--kernel=k"].iter().chain(extra))
+        Args::try_parse_from(["sandbox", "--initrd=i", "--kernel=k"].iter().chain(extra))
             .expect("valid arguments")
     }
 
