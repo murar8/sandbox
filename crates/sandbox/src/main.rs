@@ -2,6 +2,7 @@
 
 mod args;
 mod exit_code;
+mod options;
 mod run;
 mod share;
 
