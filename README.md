@@ -11,3 +11,5 @@ Rootless microVM sandbox for agents and other untrusted code, egress only via a 
 ## Conventions
 
 Set dependency versions in the workspace and features in crates.
+
+Tested modules: `foo/mod.rs` + `foo/tests.rs`.
