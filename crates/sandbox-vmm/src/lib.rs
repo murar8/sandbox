@@ -48,15 +48,20 @@ pub struct Share {
     pub tag: String,
 }
 
-/// A running microVM.
-pub trait Instance: Sized {
+/// A microVM launcher.
+pub trait Vmm {
+    type Instance: Instance;
+
     /// Spawns a microVM, consuming the backends of `config`.
     ///
     /// # Errors
     ///
     /// Returns an error if the microVM fails to start.
-    fn spawn(config: Config) -> io::Result<Self>;
+    fn spawn(&self, config: Config) -> io::Result<Self::Instance>;
+}
 
+/// A running microVM.
+pub trait Instance {
     /// Waits for the microVM to exit.
     ///
     /// # Errors
@@ -65,19 +70,27 @@ pub trait Instance: Sized {
     fn wait(self) -> impl Future<Output = io::Result<ExitStatus>> + Send;
 }
 
+/// Launches QEMU microVMs.
+#[derive(Debug)]
+pub struct Qemu;
+
+impl Vmm for Qemu {
+    type Instance = QemuInstance;
+
+    /// Closes the parent's copies of the network fds once QEMU has inherited them.
+    fn spawn(&self, config: Config) -> io::Result<QemuInstance> {
+        let child = command::command(config).spawn()?;
+        Ok(QemuInstance { child })
+    }
+}
+
 /// A QEMU microVM process. Killed on drop.
 #[derive(Debug)]
-pub struct Qemu {
+pub struct QemuInstance {
     child: Child,
 }
 
-impl Instance for Qemu {
-    /// Closes the parent's copies of the network fds once QEMU has inherited them.
-    fn spawn(config: Config) -> io::Result<Self> {
-        let child = command::command(config).spawn()?;
-        Ok(Self { child })
-    }
-
+impl Instance for QemuInstance {
     async fn wait(mut self) -> io::Result<ExitStatus> {
         self.child.wait().await
     }

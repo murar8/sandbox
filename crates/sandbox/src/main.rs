@@ -15,7 +15,7 @@ use tracing_subscriber::fmt;
 async fn main() -> ExitCode {
     fmt().with_writer(io::stderr).init();
     let args = args::Args::try_parse_from(env::args_os()).unwrap_or_else(|e| e.exit());
-    match run::run::<sandbox_vmm::Qemu, sandbox_virtiofs::Virtiofsd>(args).await {
+    match run::run(args, &sandbox_vmm::Qemu, &sandbox_virtiofs::Virtiofsd).await {
         Ok(code) => code,
         Err(err) => {
             let err: &dyn Error = &err;

@@ -5,8 +5,8 @@ use std::{
 };
 
 use futures_util::{TryStreamExt as _, stream::FuturesUnordered};
-use sandbox_virtiofs::Daemon;
-use sandbox_vmm::Instance;
+use sandbox_virtiofs::{Daemon, Virtiofs};
+use sandbox_vmm::{Instance as _, Vmm};
 
 use crate::{args::Args, exit_code, share};
 
@@ -29,15 +29,15 @@ pub enum Error {
     WaitVirtiofsd { tag: String, source: io::Error },
 }
 
-pub async fn run<I, D>(args: Args) -> Result<ExitCode, Error>
+pub async fn run<V, F>(args: Args, vmm: &V, virtiofs: &F) -> Result<ExitCode, Error>
 where
-    I: Instance,
-    D: Daemon,
+    V: Vmm,
+    F: Virtiofs,
 {
     let mut vmm_shares = vec![];
     let mut daemons = HashMap::new();
     for share in args.shares {
-        let daemon = spawn_virtiofsd::<D>(&share)?;
+        let daemon = spawn_virtiofsd(virtiofs, &share)?;
         let socket = daemon.socket();
         let tag = share.tag.clone();
         vmm_shares.push(sandbox_vmm::Share { socket, tag });
@@ -54,7 +54,7 @@ where
         qemu: args.qemu,
         shares: vmm_shares,
     };
-    let instance = I::spawn(config).map_err(Error::SpawnInstance)?;
+    let instance = vmm.spawn(config).map_err(Error::SpawnInstance)?;
     // Remaining processes are killed on drop.
     let daemons = daemons
         .into_iter()
@@ -70,18 +70,19 @@ where
 }
 
 #[tracing::instrument(name = "virtiofsd", skip_all, fields(tag = %share.tag))]
-fn spawn_virtiofsd<D>(share: &share::Share) -> Result<D, Error>
+fn spawn_virtiofsd<F>(virtiofs: &F, share: &share::Share) -> Result<F::Daemon, Error>
 where
-    D: Daemon,
+    F: Virtiofs,
 {
-    D::spawn(&sandbox_virtiofs::Config {
-        readonly: share.readonly,
-        shared_dir: share.path.clone(),
-    })
-    .map_err(|source| Error::SpawnVirtiofsd {
-        tag: share.tag.clone(),
-        source,
-    })
+    virtiofs
+        .spawn(&sandbox_virtiofs::Config {
+            readonly: share.readonly,
+            shared_dir: share.path.clone(),
+        })
+        .map_err(|source| Error::SpawnVirtiofsd {
+            tag: share.tag.clone(),
+            source,
+        })
 }
 
 /// Waits for virtiofsd. A clean exit is not an error, as virtiofsd may observe the guest shutdown

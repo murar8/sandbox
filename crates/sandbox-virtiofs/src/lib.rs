@@ -19,17 +19,22 @@ pub struct Config {
     pub shared_dir: PathBuf,
 }
 
-/// A running virtiofsd daemon.
-pub trait Daemon: Sized {
-    /// Path of the vhost-user socket.
-    fn socket(&self) -> PathBuf;
+/// A virtiofsd launcher.
+pub trait Virtiofs {
+    type Daemon: Daemon;
 
     /// Spawns a daemon serving `config`.
     ///
     /// # Errors
     ///
     /// Returns an error if the daemon fails to start.
-    fn spawn(config: &Config) -> io::Result<Self>;
+    fn spawn(&self, config: &Config) -> io::Result<Self::Daemon>;
+}
+
+/// A running virtiofsd daemon.
+pub trait Daemon {
+    /// Path of the vhost-user socket.
+    fn socket(&self) -> PathBuf;
 
     /// Waits for the daemon to exit.
     ///
@@ -39,30 +44,38 @@ pub trait Daemon: Sized {
     fn wait(self) -> impl Future<Output = io::Result<ExitStatus>> + Send;
 }
 
+/// Launches virtiofsd processes.
+#[derive(Debug)]
+pub struct Virtiofsd;
+
+impl Virtiofs for Virtiofsd {
+    type Daemon = VirtiofsdDaemon;
+
+    fn spawn(&self, config: &Config) -> io::Result<VirtiofsdDaemon> {
+        let dir = tempfile::tempdir()?;
+        let listener = UnixListener::bind(dir.path().join(SOCKET))?;
+        let mut child = command::command(config, listener).spawn()?;
+        let stderr = child.stderr.take().expect("stderr is piped");
+        Ok(VirtiofsdDaemon {
+            child,
+            dir,
+            forwarder: tokio::spawn(forward::forward(stderr).in_current_span()),
+        })
+    }
+}
+
 /// A virtiofsd process serving vhost-user on a socket in a private temporary directory, forwarding
 /// its stderr to tracing within the current span. Killed on drop.
 #[derive(Debug)]
-pub struct Virtiofsd {
+pub struct VirtiofsdDaemon {
     child: Child,
     dir: TempDir,
     forwarder: JoinHandle<()>,
 }
 
-impl Daemon for Virtiofsd {
+impl Daemon for VirtiofsdDaemon {
     fn socket(&self) -> PathBuf {
         self.dir.path().join(SOCKET)
-    }
-
-    fn spawn(config: &Config) -> io::Result<Self> {
-        let dir = tempfile::tempdir()?;
-        let listener = UnixListener::bind(dir.path().join(SOCKET))?;
-        let mut child = command::command(config, listener).spawn()?;
-        let stderr = child.stderr.take().expect("stderr is piped");
-        Ok(Self {
-            child,
-            dir,
-            forwarder: tokio::spawn(forward::forward(stderr).in_current_span()),
-        })
     }
 
     /// Also waits for the logs to be forwarded.
