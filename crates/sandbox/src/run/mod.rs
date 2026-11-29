@@ -1,10 +1,12 @@
 use std::{
     collections::HashMap,
     io,
+    os::unix::net::{UnixListener, UnixStream},
     process::{ExitCode, ExitStatus},
 };
 
 use futures_util::{TryStreamExt as _, stream::FuturesUnordered};
+use sandbox_sockets::Sockets;
 use sandbox_virtiofs::{Daemon, Virtiofs};
 use sandbox_vmm::{Instance as _, Vmm};
 
@@ -15,6 +17,8 @@ mod tests;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("failed to create sockets for share `{tag}`")]
+    CreateSockets { tag: String, source: io::Error },
     #[error("instance has no exit code or signal: {0}")]
     NoExitCode(ExitStatus),
     #[error("failed to spawn instance")]
@@ -29,18 +33,20 @@ pub enum Error {
     WaitVirtiofsd { tag: String, source: io::Error },
 }
 
-pub async fn run<V, F>(args: Args, vmm: &V, virtiofs: &F) -> Result<ExitCode, Error>
+pub async fn run<V, F, S>(args: Args, vmm: &V, virtiofs: &F, sockets: &S) -> Result<ExitCode, Error>
 where
     V: Vmm,
     F: Virtiofs,
+    S: Sockets,
 {
     let mut vmm_shares = vec![];
     let mut daemons = HashMap::new();
     for share in args.shares {
-        let daemon = spawn_virtiofsd(virtiofs, &share)?;
-        let socket = daemon.socket();
+        let (listener, stream) = create_sockets(sockets, &share)?;
+        let daemon = spawn_virtiofsd(virtiofs, &share, listener)?;
         let tag = share.tag.clone();
-        vmm_shares.push(sandbox_vmm::Share { socket, tag });
+        let fd = stream.into();
+        vmm_shares.push(sandbox_vmm::Share { fd, tag });
         daemons.insert(share.tag, daemon);
     }
     let config = sandbox_vmm::Config {
@@ -69,13 +75,30 @@ where
     }
 }
 
+fn create_sockets<S>(sockets: &S, share: &share::Share) -> Result<(UnixListener, UnixStream), Error>
+where
+    S: Sockets,
+{
+    sockets
+        .listener_pair()
+        .map_err(|source| Error::CreateSockets {
+            tag: share.tag.clone(),
+            source,
+        })
+}
+
 #[tracing::instrument(name = "virtiofsd", skip_all, fields(tag = %share.tag))]
-fn spawn_virtiofsd<F>(virtiofs: &F, share: &share::Share) -> Result<F::Daemon, Error>
+fn spawn_virtiofsd<F>(
+    virtiofs: &F,
+    share: &share::Share,
+    listener: UnixListener,
+) -> Result<F::Daemon, Error>
 where
     F: Virtiofs,
 {
     virtiofs
-        .spawn(&sandbox_virtiofs::Config {
+        .spawn(sandbox_virtiofs::Config {
+            listener,
             readonly: share.readonly,
             shared_dir: share.path.clone(),
         })

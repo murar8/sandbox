@@ -5,6 +5,7 @@ edition.workspace = true
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
 futures-util = { workspace = true, features = ["alloc"] }
+sandbox-sockets = { path = "../sandbox-sockets" }
 sandbox-virtiofs = { path = "../sandbox-virtiofs" }
 sandbox-vmm = { path = "../sandbox-vmm" }
 thiserror.workspace = true

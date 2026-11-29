@@ -222,13 +222,17 @@ fn adds_networks() {
 
 #[test]
 fn adds_shares() {
+    let (fd0, _peer0) = UnixStream::pair().unwrap();
+    let (fd1, _peer1) = UnixStream::pair().unwrap();
+    let chardev0 = format!("socket,id=fs0,fd={}", fd0.as_raw_fd());
+    let chardev1 = format!("socket,id=fs1,fd={}", fd1.as_raw_fd());
     let shares = vec![
         Share {
-            socket: "/s,0".into(),
+            fd: fd0.into(),
             tag: "t,0".into(),
         },
         Share {
-            socket: "/s1".into(),
+            fd: fd1.into(),
             tag: "t1".into(),
         },
     ];
@@ -237,11 +241,11 @@ fn adds_shares() {
         device_args(config),
         [
             "-chardev",
-            "socket,id=fs0,path=/s,,0",
+            &chardev0,
             "-device",
             "vhost-user-fs-device,chardev=fs0,tag=t,,0",
             "-chardev",
-            "socket,id=fs1,path=/s1",
+            &chardev1,
             "-device",
             "vhost-user-fs-device,chardev=fs1,tag=t1",
         ]

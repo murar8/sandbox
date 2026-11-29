@@ -42,9 +42,11 @@ pub struct Network {
     pub fd: OwnedFd,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+/// A virtiofs share.
+#[derive(Debug)]
 pub struct Share {
-    pub socket: PathBuf,
+    /// Connected stream socket to the share's vhost-user backend.
+    pub fd: OwnedFd,
     pub tag: String,
 }
 
@@ -77,7 +79,7 @@ pub struct Qemu;
 impl Vmm for Qemu {
     type Instance = QemuInstance;
 
-    /// Closes the parent's copies of the network fds once QEMU has inherited them.
+    /// Closes the parent's copies of the network and share fds once QEMU has inherited them.
     fn spawn(&self, config: Config) -> io::Result<QemuInstance> {
         let child = command::command(config).spawn()?;
         Ok(QemuInstance { child })

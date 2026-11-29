@@ -5,6 +5,7 @@ Rootless microVM sandbox for agents and other untrusted code, egress only via a 
 ## Crates
 
 - `sandbox`: CLI binary.
+- `sandbox-sockets`: sockets connecting the VM to its backends.
 - `sandbox-vmm`: QEMU microVM launcher library.
 - `sandbox-virtiofs`: virtiofsd sidecar library.
 

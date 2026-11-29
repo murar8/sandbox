@@ -8,7 +8,7 @@ use crate::{Config, Disk, Format, Network, Share};
 #[cfg(test)]
 mod tests;
 
-/// Builds the QEMU command for a microVM, which owns the network fds until dropped.
+/// Builds the QEMU command for a microVM, which owns the network and share fds until dropped.
 pub fn command(config: Config) -> Command {
     let cmdline = format!("console=hvc0 panic=-1 {}", config.kernel_args.join(" "));
     let memory = format!("{}M", config.memory_mib);
@@ -50,12 +50,13 @@ pub fn command(config: Config) -> Command {
             .args(["-device", &device])
             .preserved_fds(vec![fd]);
     }
-    for (i, Share { socket, tag }) in config.shares.iter().enumerate() {
-        let chardev = format!("socket,id=fs{i},path={}", escape(&socket.to_string_lossy()));
-        let device = format!("vhost-user-fs-device,chardev=fs{i},tag={}", escape(tag));
+    for (i, Share { fd, tag }) in config.shares.into_iter().enumerate() {
+        let chardev = format!("socket,id=fs{i},fd={}", fd.as_raw_fd());
+        let device = format!("vhost-user-fs-device,chardev=fs{i},tag={}", escape(&tag));
         command
             .args(["-chardev", &chardev])
-            .args(["-device", &device]);
+            .args(["-device", &device])
+            .preserved_fds(vec![fd]);
     }
     command
 }

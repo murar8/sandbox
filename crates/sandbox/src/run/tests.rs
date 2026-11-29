@@ -2,14 +2,22 @@ use std::{
     assert_matches,
     cell::OnceCell,
     collections::HashMap,
-    future, io,
+    future,
+    io::{self, Read as _, Write as _},
     num::NonZeroUsize,
-    os::unix::process::ExitStatusExt as _,
+    os::{
+        fd::OwnedFd,
+        unix::{
+            net::{UnixListener, UnixStream},
+            process::ExitStatusExt as _,
+        },
+    },
     path::{Path, PathBuf},
     process::{ExitCode, ExitStatus},
     sync::LazyLock,
 };
 
+use sandbox_sockets::{Sockets, UnixSockets};
 use sandbox_virtiofs::{Daemon, Virtiofs};
 use sandbox_vmm::{Disk, Format, Instance, Share, Vmm};
 use tokio::task;
@@ -84,6 +92,12 @@ impl Instance for Mock {
     }
 }
 
+impl Daemon for Mock {
+    fn wait(self) -> impl Future<Output = io::Result<ExitStatus>> + Send {
+        Instance::wait(self)
+    }
+}
+
 /// VMM spawning a [`Mock`] behaving as its field.
 struct MockVmm(Behavior);
 
@@ -108,24 +122,8 @@ impl Vmm for RecordingVmm {
     }
 }
 
-/// Daemon with a socket encoding its config.
-struct MockDaemon {
-    mock: Mock,
-    socket: PathBuf,
-}
-
-impl Daemon for MockDaemon {
-    fn socket(&self) -> PathBuf {
-        self.socket.clone()
-    }
-
-    fn wait(self) -> impl Future<Output = io::Result<ExitStatus>> + Send {
-        self.mock.wait()
-    }
-}
-
-/// Virtiofs spawning [`MockDaemon`]s behaving as mapped from their shared directory. Emits a
-/// `spawned` event.
+/// Virtiofs spawning [`Mock`]s behaving as mapped from their shared directory, writing their
+/// mode to the VMM end of their socket. Emits a `spawned` event.
 struct MockVirtiofs(HashMap<PathBuf, Behavior>);
 
 impl MockVirtiofs {
@@ -140,15 +138,39 @@ impl MockVirtiofs {
 }
 
 impl Virtiofs for MockVirtiofs {
-    type Daemon = MockDaemon;
+    type Daemon = Mock;
 
-    fn spawn(&self, config: &sandbox_virtiofs::Config) -> io::Result<MockDaemon> {
+    #[expect(clippy::unwrap_in_result, reason = "`?` would add uncovered regions")]
+    fn spawn(&self, config: sandbox_virtiofs::Config) -> io::Result<Mock> {
         let mock = Mock::spawn(self.0[&config.shared_dir])?;
         tracing::info!("spawned");
         let mode = if config.readonly { "ro" } else { "rw" };
-        let socket = config.shared_dir.join(mode);
-        Ok(MockDaemon { mock, socket })
+        let (mut stream, _) = config.listener.accept().unwrap();
+        stream.write_all(mode.as_bytes()).unwrap();
+        Ok(mock)
     }
+}
+
+/// Sockets creating real pairs, unless failing.
+struct MockSockets {
+    fails: bool,
+}
+
+impl Sockets for MockSockets {
+    fn listener_pair(&self) -> io::Result<(UnixListener, UnixStream)> {
+        if self.fails {
+            Err(io::Error::other("sockets"))
+        } else {
+            UnixSockets.listener_pair()
+        }
+    }
+}
+
+/// Reads the mode written by [`MockVirtiofs`] to the VMM end of a share's socket.
+fn mode(fd: OwnedFd) -> String {
+    let mut mode = String::new();
+    UnixStream::from(fd).read_to_string(&mut mode).unwrap();
+    mode
 }
 
 /// Parses `extra` arguments. Forces [`DISPATCHERS`], so call it before emitting anything.
@@ -166,7 +188,9 @@ async fn run_mock(vmm: Behavior, daemons: &[(&str, Behavior)]) -> Result<ExitCod
         .iter()
         .map(|(tag, _)| format!("--share=path={tag},tag={tag}"))
         .collect();
-    run(args(&shares), &MockVmm(vmm), &MockVirtiofs::new(daemons)).await
+    let virtiofs = MockVirtiofs::new(daemons);
+    let sockets = MockSockets { fails: false };
+    run(args(&shares), &MockVmm(vmm), &virtiofs, &sockets).await
 }
 
 #[tokio::test]
@@ -179,7 +203,10 @@ async fn returns_instance_exit_code() {
 async fn spawns_instance_with_config() {
     let vmm = RecordingVmm::default();
     let virtiofs = MockVirtiofs::new(&[("a", Hang), ("b", Hang)]);
-    let code = run(args(CONFIG_ARGS), &vmm, &virtiofs).await.unwrap();
+    let sockets = MockSockets { fails: false };
+    let code = run(args(CONFIG_ARGS), &vmm, &virtiofs, &sockets)
+        .await
+        .unwrap();
     assert_eq!(code, ExitCode::SUCCESS);
     // Destructured so that new fields must be asserted.
     let sandbox_vmm::Config {
@@ -199,16 +226,7 @@ async fn spawns_instance_with_config() {
         path: "d".into(),
         readonly: false,
     };
-    let expected_shares = [
-        Share {
-            socket: "a/rw".into(),
-            tag: "a".into(),
-        },
-        Share {
-            socket: "b/ro".into(),
-            tag: "b".into(),
-        },
-    ];
+    let [a, b]: [Share; 2] = shares.try_into().unwrap();
     assert_eq!(cpus, NonZeroUsize::new(2).unwrap());
     assert_eq!(disks, &[disk]);
     assert_eq!(initrd, Path::new("i"));
@@ -217,7 +235,10 @@ async fn spawns_instance_with_config() {
     assert_eq!(memory_mib, 64);
     assert!(networks.is_empty(), "unexpected networks");
     assert_eq!(qemu, Path::new("q"));
-    assert_eq!(shares, &expected_shares);
+    assert_eq!(a.tag, "a");
+    assert_eq!(mode(a.fd), "rw");
+    assert_eq!(b.tag, "b");
+    assert_eq!(mode(b.fd), "ro");
 }
 
 #[tokio::test]
@@ -262,6 +283,20 @@ async fn fails_to_spawn_instance() {
 async fn fails_to_wait_for_instance() {
     let err = run_mock(WaitFails, &[]).await.unwrap_err();
     assert_matches!(err, Error::WaitInstance(e) if e.to_string() == "wait");
+}
+
+#[tokio::test]
+async fn fails_to_create_sockets() {
+    let args = args(&["--share=path=a,tag=a"]);
+    let vmm = MockVmm(Exit(0));
+    let virtiofs = MockVirtiofs::new(&[]);
+    let sockets = MockSockets { fails: true };
+    let err = run(args, &vmm, &virtiofs, &sockets).await.unwrap_err();
+    assert_eq!(err.to_string(), "failed to create sockets for share `a`");
+    assert_matches!(
+        err,
+        Error::CreateSockets { tag, source } if tag == "a" && source.to_string() == "sockets"
+    );
 }
 
 #[tokio::test]

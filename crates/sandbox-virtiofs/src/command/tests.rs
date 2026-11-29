@@ -10,10 +10,11 @@ fn builds_command() {
         let listener = UnixListener::bind(dir.path().join("socket")).unwrap();
         let fd = format!("--fd={}", listener.as_raw_fd());
         let config = Config {
+            listener,
             readonly,
             shared_dir: "/s".into(),
         };
-        let command = command(&config, listener);
+        let command = command(config);
         assert!(command.get_kill_on_drop());
         let command = command.as_std();
         assert_eq!(command.get_program(), "virtiofsd");

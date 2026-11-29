@@ -313,6 +313,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "futures-util",
+ "sandbox-sockets",
  "sandbox-virtiofs",
  "sandbox-vmm",
  "thiserror",
@@ -320,6 +321,13 @@ dependencies = [
  "tracing",
  "tracing-mock",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "sandbox-sockets"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
