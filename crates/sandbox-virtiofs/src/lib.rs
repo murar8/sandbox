@@ -17,57 +17,25 @@ pub struct Config {
     pub shared_dir: PathBuf,
 }
 
-/// A virtiofsd launcher.
-pub trait Virtiofs {
-    type Daemon: Daemon;
-
-    /// Spawns a daemon serving `config`, consuming its listener.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the daemon fails to start.
-    fn spawn(&self, config: Config) -> io::Result<Self::Daemon>;
+/// Spawns virtiofsd serving `config`, consuming its listener, and returns a future waiting for it
+/// to exit and its logs to be forwarded. Dropping the future kills virtiofsd.
+///
+/// Forwards its stderr to tracing within the current span.
+///
+/// # Errors
+///
+/// Returns an error if virtiofsd fails to start, and the future if waiting on it fails.
+#[expect(clippy::missing_panics_doc, reason = "stderr is always piped")]
+pub fn spawn(config: Config) -> io::Result<impl Future<Output = io::Result<ExitStatus>> + Send> {
+    let mut child = command::command(config).spawn()?;
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let forwarder = tokio::spawn(forward::forward(stderr).in_current_span());
+    Ok(wait(child, forwarder))
 }
 
-/// A running virtiofsd daemon.
-pub trait Daemon {
-    /// Waits for the daemon to exit.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if waiting on the daemon fails.
-    fn wait(self) -> impl Future<Output = io::Result<ExitStatus>> + Send;
-}
-
-/// Launches virtiofsd processes.
-#[derive(Debug)]
-pub struct Virtiofsd;
-
-impl Virtiofs for Virtiofsd {
-    type Daemon = VirtiofsdDaemon;
-
-    fn spawn(&self, config: Config) -> io::Result<VirtiofsdDaemon> {
-        let mut child = command::command(config).spawn()?;
-        let stderr = child.stderr.take().expect("stderr is piped");
-        Ok(VirtiofsdDaemon {
-            child,
-            forwarder: tokio::spawn(forward::forward(stderr).in_current_span()),
-        })
-    }
-}
-
-/// A virtiofsd process, forwarding its stderr to tracing within the current span. Killed on drop.
-#[derive(Debug)]
-pub struct VirtiofsdDaemon {
-    child: Child,
-    forwarder: JoinHandle<()>,
-}
-
-impl Daemon for VirtiofsdDaemon {
-    /// Also waits for the logs to be forwarded.
-    async fn wait(mut self) -> io::Result<ExitStatus> {
-        let status = self.child.wait().await?;
-        join::join(self.forwarder).await?;
-        Ok(status)
-    }
+/// Waits for `child` to exit, then for `forwarder` to forward its logs.
+async fn wait(mut child: Child, forwarder: JoinHandle<()>) -> io::Result<ExitStatus> {
+    let status = child.wait().await?;
+    join::join(forwarder).await?;
+    Ok(status)
 }

@@ -1,32 +1,98 @@
 #![warn(dead_code_pub_in_binary)]
 
 mod args;
+mod config;
 mod disk;
 mod exit_code;
 mod options;
-mod run;
 mod share;
+mod supervise;
 
-use std::{env, error::Error, io, process::ExitCode};
+use std::{
+    collections::HashMap,
+    env, error, io, mem,
+    os::unix::net::{UnixListener, UnixStream},
+    process::{ExitCode, ExitStatus},
+};
 
 use tracing_subscriber::fmt;
+
+use crate::{args::Args, share::Share};
+
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error("failed to create sockets for share `{tag}`")]
+    CreateSockets { tag: String, source: io::Error },
+    #[error("instance has no exit code or signal: {0}")]
+    NoExitCode(ExitStatus),
+    #[error("failed to spawn instance")]
+    SpawnInstance(#[source] io::Error),
+    #[error("failed to spawn virtiofsd for share `{tag}`")]
+    SpawnVirtiofsd { tag: String, source: io::Error },
+    #[error("virtiofsd of share `{tag}` failed: {status}")]
+    VirtiofsdFailed { tag: String, status: ExitStatus },
+    #[error("failed to wait for instance")]
+    WaitInstance(#[source] io::Error),
+    #[error("failed to wait for virtiofsd of share `{tag}`")]
+    WaitVirtiofsd { tag: String, source: io::Error },
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
     fmt().with_writer(io::stderr).init();
-    let args = args::Args::try_parse_from(env::args_os()).unwrap_or_else(|e| e.exit());
-    let run = run::run(
-        args,
-        &sandbox_vmm::Qemu,
-        &sandbox_virtiofs::Virtiofsd,
-        &sandbox_sockets::UnixSockets,
-    );
-    match run.await {
+    let args = Args::try_parse_from(env::args_os()).unwrap_or_else(|e| e.exit());
+    match run(args).await {
         Ok(code) => code,
         Err(err) => {
-            let err: &dyn Error = &err;
+            let err: &dyn error::Error = &err;
             tracing::error!(error = err);
             ExitCode::FAILURE
         }
     }
+}
+
+async fn run(mut args: Args) -> Result<ExitCode, Error> {
+    let mut vmm_shares = vec![];
+    let mut daemons = HashMap::new();
+    for share in mem::take(&mut args.shares) {
+        let (listener, stream) = create_sockets(&share)?;
+        let daemon = spawn_virtiofsd(&share, listener)?;
+        let tag = share.tag.clone();
+        let fd = stream.into();
+        vmm_shares.push(sandbox_vmm::Share { fd, tag });
+        daemons.insert(share.tag, daemon);
+    }
+    let config = config::vmm(args, vmm_shares);
+    let instance = sandbox_vmm::spawn(config).map_err(Error::SpawnInstance)?;
+    supervise::supervise(instance, daemons).await
+}
+
+fn create_sockets(share: &Share) -> Result<(UnixListener, UnixStream), Error> {
+    listener_pair().map_err(|source| Error::CreateSockets {
+        tag: share.tag.clone(),
+        source,
+    })
+}
+
+/// Creates a listener with a stream connected to it. Removes the socket file before returning.
+fn listener_pair() -> io::Result<(UnixListener, UnixStream)> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("socket");
+    let listener = UnixListener::bind(&path)?;
+    let stream = UnixStream::connect(path)?;
+    dir.close()?;
+    Ok((listener, stream))
+}
+
+#[tracing::instrument(name = "virtiofsd", skip_all, fields(tag = %share.tag))]
+fn spawn_virtiofsd(
+    share: &Share,
+    listener: UnixListener,
+) -> Result<impl Future<Output = io::Result<ExitStatus>> + use<>, Error> {
+    sandbox_virtiofs::spawn(config::virtiofsd(share, listener)).map_err(|source| {
+        Error::SpawnVirtiofsd {
+            tag: share.tag.clone(),
+            source,
+        }
+    })
 }

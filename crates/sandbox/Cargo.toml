@@ -5,16 +5,13 @@ edition.workspace = true
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
 futures-util = { workspace = true, features = ["alloc"] }
-sandbox-sockets = { path = "../sandbox-sockets" }
 sandbox-virtiofs = { path = "../sandbox-virtiofs" }
 sandbox-vmm = { path = "../sandbox-vmm" }
+tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
-
-[dev-dependencies]
-tracing-mock.workspace = true
 
 [lints]
 workspace = true
