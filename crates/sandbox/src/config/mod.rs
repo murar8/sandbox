@@ -14,8 +14,12 @@ pub fn virtiofsd(share: &Share, listener: UnixListener) -> sandbox_virtiofs::Con
     }
 }
 
-/// Builds the microVM config, with `shares` in place of the shares in `args`.
-pub fn vmm(args: Args, shares: Vec<sandbox_vmm::Share>) -> sandbox_vmm::Config {
+/// Builds the microVM config with `networks`, and `shares` in place of the shares in `args`.
+pub fn vmm(
+    args: Args,
+    networks: Vec<sandbox_vmm::Network>,
+    shares: Vec<sandbox_vmm::Share>,
+) -> sandbox_vmm::Config {
     sandbox_vmm::Config {
         cpus: args.cpus,
         disks: args.disks,
@@ -23,7 +27,7 @@ pub fn vmm(args: Args, shares: Vec<sandbox_vmm::Share>) -> sandbox_vmm::Config {
         kernel: args.kernel,
         kernel_args: args.kernel_args,
         memory_mib: args.memory_mib,
-        networks: vec![],
+        networks,
         qemu: args.qemu,
         shares,
     }

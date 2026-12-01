@@ -11,18 +11,33 @@ mod supervise;
 use std::{
     collections::HashMap,
     env, error, io, mem,
-    os::unix::net::{UnixListener, UnixStream},
+    net::Ipv4Addr,
+    os::unix::net::{UnixDatagram, UnixListener, UnixStream},
     process::{ExitCode, ExitStatus},
 };
 
+use sandbox_net::Netstack;
 use tracing_subscriber::fmt;
 
 use crate::{args::Args, share::Share};
 
+/// Address of the netstack on the guest's link.
+const NETSTACK_ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+
+/// MAC address of the netstack on the guest's link, locally administered.
+const NETSTACK_MAC: [u8; 6] = [0x02, 0, 0, 0, 0, 1];
+
+/// Prefix length of the guest's link subnet.
+const NETSTACK_PREFIX_LEN: u8 = 24;
+
 #[derive(Debug, thiserror::Error)]
 enum Error {
+    #[error("failed to create netstack")]
+    CreateNetstack(#[source] io::Error),
     #[error("failed to create sockets for share `{tag}`")]
     CreateSockets { tag: String, source: io::Error },
+    #[error("netstack failed")]
+    NetstackFailed(#[source] io::Error),
     #[error("instance has no exit code or signal: {0}")]
     NoExitCode(ExitStatus),
     #[error("failed to spawn instance")]
@@ -52,6 +67,17 @@ async fn main() -> ExitCode {
 }
 
 async fn run(mut args: Args) -> Result<ExitCode, Error> {
+    let (socket, vmm_socket) = UnixDatagram::pair().map_err(Error::CreateNetstack)?;
+    let netstack = Netstack::new(sandbox_net::Config {
+        address: NETSTACK_ADDRESS,
+        mac: NETSTACK_MAC,
+        prefix_len: NETSTACK_PREFIX_LEN,
+        socket,
+    })
+    .map_err(Error::CreateNetstack)?;
+    let networks = vec![sandbox_vmm::Network {
+        fd: vmm_socket.into(),
+    }];
     let mut vmm_shares = vec![];
     let mut daemons = HashMap::new();
     for share in mem::take(&mut args.shares) {
@@ -62,9 +88,9 @@ async fn run(mut args: Args) -> Result<ExitCode, Error> {
         vmm_shares.push(sandbox_vmm::Share { fd, tag });
         daemons.insert(share.tag, daemon);
     }
-    let config = config::vmm(args, vmm_shares);
+    let config = config::vmm(args, networks, vmm_shares);
     let instance = sandbox_vmm::spawn(config).map_err(Error::SpawnInstance)?;
-    supervise::supervise(instance, daemons).await
+    supervise::supervise(instance, netstack.run(), daemons).await
 }
 
 fn create_sockets(share: &Share) -> Result<(UnixListener, UnixStream), Error> {

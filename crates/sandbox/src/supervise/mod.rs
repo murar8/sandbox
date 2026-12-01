@@ -11,10 +11,17 @@ use crate::{Error, exit_code};
 #[cfg(test)]
 mod tests;
 
-/// Waits for `instance`, returning its exit code, or for the first of `daemons`, by tag, to fail.
-pub async fn supervise<I, D>(instance: I, daemons: HashMap<String, D>) -> Result<ExitCode, Error>
+/// Waits for `instance`, returning its exit code, or for `netstack` or the first of `daemons`, by
+/// tag, to fail. A clean netstack exit is not an error, as the netstack stops once the guest's NIC
+/// is closed, possibly before the instance is reaped.
+pub async fn supervise<I, N, D>(
+    instance: I,
+    netstack: N,
+    daemons: HashMap<String, D>,
+) -> Result<ExitCode, Error>
 where
     I: Future<Output = io::Result<ExitStatus>>,
+    N: Future<Output = io::Result<()>>,
     D: Future<Output = io::Result<ExitStatus>>,
 {
     // Remaining processes are killed on drop.
@@ -24,6 +31,7 @@ where
         .collect::<FuturesUnordered<_>>();
     tokio::select! {
         Err(err) = daemons.try_collect::<()>() => Err(err),
+        Err(source) = netstack => Err(Error::NetstackFailed(source)),
         status = instance => {
             let status = status.map_err(Error::WaitInstance)?;
             exit_code::from_status(status).ok_or(Error::NoExitCode(status))

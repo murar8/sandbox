@@ -43,7 +43,7 @@ pub fn command(config: Config) -> Command {
     }
     for (i, Network { fd }) in config.networks.into_iter().enumerate() {
         let raw = fd.as_raw_fd();
-        let netdev = format!("stream,id=net{i},server=off,addr.type=fd,addr.str={raw}");
+        let netdev = format!("dgram,id=net{i},local.type=fd,local.str={raw}");
         let device = format!("virtio-net-device,netdev=net{i}");
         command
             .args(["-netdev", &netdev])

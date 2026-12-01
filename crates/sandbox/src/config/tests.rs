@@ -2,7 +2,7 @@ use std::{
     num::NonZeroUsize,
     os::{
         fd::{AsRawFd as _, OwnedFd},
-        unix::net::{UnixListener, UnixStream},
+        unix::net::{UnixDatagram, UnixListener, UnixStream},
     },
     path::Path,
 };
@@ -47,8 +47,10 @@ fn builds_vmm() {
         "--share=path=p,tag=ignored",
     ])
     .unwrap();
-    let fd = OwnedFd::from(UnixStream::pair().unwrap().0);
-    let raw_fd = fd.as_raw_fd();
+    let share_fd = OwnedFd::from(UnixStream::pair().unwrap().0);
+    let share_raw_fd = share_fd.as_raw_fd();
+    let network_fd = OwnedFd::from(UnixDatagram::pair().unwrap().0);
+    let network_raw_fd = network_fd.as_raw_fd();
     // Destructured so that new fields must be asserted.
     let sandbox_vmm::Config {
         cpus,
@@ -62,8 +64,9 @@ fn builds_vmm() {
         shares,
     } = super::vmm(
         args,
+        vec![sandbox_vmm::Network { fd: network_fd }],
         vec![sandbox_vmm::Share {
-            fd,
+            fd: share_fd,
             tag: "t".into(),
         }],
     );
@@ -73,6 +76,7 @@ fn builds_vmm() {
         path: "d".into(),
         readonly: false,
     };
+    let [network]: [sandbox_vmm::Network; 1] = networks.try_into().unwrap();
     let [share]: [sandbox_vmm::Share; 1] = shares.try_into().unwrap();
     assert_eq!(cpus, NonZeroUsize::new(2).unwrap());
     assert_eq!(disks, &[disk]);
@@ -80,8 +84,8 @@ fn builds_vmm() {
     assert_eq!(kernel, Path::new("k"));
     assert_eq!(kernel_args, &["a", "b"]);
     assert_eq!(memory_mib, 64);
-    assert!(networks.is_empty(), "unexpected networks");
+    assert_eq!(network.fd.as_raw_fd(), network_raw_fd);
     assert_eq!(qemu, Path::new("q"));
-    assert_eq!(share.fd.as_raw_fd(), raw_fd);
+    assert_eq!(share.fd.as_raw_fd(), share_raw_fd);
     assert_eq!(share.tag, "t");
 }

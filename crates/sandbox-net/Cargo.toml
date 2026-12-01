@@ -1,0 +1,13 @@
+[package]
+name = "sandbox-net"
+edition.workspace = true
+
+[dependencies]
+smoltcp = { workspace = true, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "std"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true

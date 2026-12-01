@@ -37,8 +37,7 @@ pub enum Format {
 /// A guest NIC.
 #[derive(Debug)]
 pub struct Network {
-    /// Connected stream socket carrying the NIC's Ethernet frames, each prefixed by its length as a
-    /// 32-bit big-endian integer.
+    /// Connected datagram socket carrying the NIC's Ethernet frames, one per datagram.
     pub fd: OwnedFd,
 }
 

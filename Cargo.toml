@@ -9,6 +9,7 @@ edition = "2024"
 clap = "4.6.10"
 command-fds = "0.3.3"
 futures-util = { version = "0.3.34", default-features = false }
+smoltcp = { version = "0.14.0", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = "1.54.1"

@@ -7,6 +7,7 @@ Rootless microVM sandbox for agents and other untrusted code, egress only via a 
 - `sandbox`: CLI binary.
 - `sandbox-vmm`: QEMU microVM launcher library.
 - `sandbox-virtiofs`: virtiofsd sidecar library.
+- `sandbox-net`: userspace netstack library.
 
 ## Conventions
 

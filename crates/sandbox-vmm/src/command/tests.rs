@@ -1,6 +1,9 @@
 use std::{
     num::NonZeroUsize,
-    os::{fd::AsRawFd as _, unix::net::UnixStream},
+    os::{
+        fd::AsRawFd as _,
+        unix::net::{UnixDatagram, UnixStream},
+    },
 };
 
 use super::command;
@@ -191,16 +194,10 @@ fn adds_disk_with_escaped_id() {
 
 #[test]
 fn adds_networks() {
-    let (fd0, _peer0) = UnixStream::pair().unwrap();
-    let (fd1, _peer1) = UnixStream::pair().unwrap();
-    let netdev0 = format!(
-        "stream,id=net0,server=off,addr.type=fd,addr.str={}",
-        fd0.as_raw_fd()
-    );
-    let netdev1 = format!(
-        "stream,id=net1,server=off,addr.type=fd,addr.str={}",
-        fd1.as_raw_fd()
-    );
+    let (fd0, _peer0) = UnixDatagram::pair().unwrap();
+    let (fd1, _peer1) = UnixDatagram::pair().unwrap();
+    let netdev0 = format!("dgram,id=net0,local.type=fd,local.str={}", fd0.as_raw_fd());
+    let netdev1 = format!("dgram,id=net1,local.type=fd,local.str={}", fd1.as_raw_fd());
     let config = Config {
         networks: vec![Network { fd: fd0.into() }, Network { fd: fd1.into() }],
         ..config()
