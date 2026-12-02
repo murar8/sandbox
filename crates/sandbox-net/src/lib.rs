@@ -4,12 +4,15 @@ mod device;
 #[cfg(test)]
 mod tests;
 
-use std::{io, net::Ipv4Addr};
+use std::{
+    io,
+    net::{Ipv4Addr, Ipv6Addr},
+};
 
 use smoltcp::{
     iface::{self, Interface, SocketSet},
     time::Instant,
-    wire::{EthernetAddress, Ipv4Cidr},
+    wire::{EthernetAddress, Ipv4Cidr, Ipv6Cidr},
 };
 use tokio::{net, time};
 
@@ -17,12 +20,16 @@ use crate::device::Device;
 
 #[derive(Debug)]
 pub struct Config {
-    /// Address of the network stack on the guest's link.
-    pub address: Ipv4Addr,
+    /// IPv4 address of the network stack on the guest's link.
+    pub address_v4: Ipv4Addr,
+    /// IPv6 address of the network stack on the guest's link.
+    pub address_v6: Ipv6Addr,
     /// MAC address of the network stack on the guest's link.
     pub mac: [u8; 6],
-    /// Prefix length of the guest's link subnet.
-    pub prefix_len: u8,
+    /// Prefix length of the guest's IPv4 link subnet.
+    pub prefix_len_v4: u8,
+    /// Prefix length of the guest's IPv6 link subnet.
+    pub prefix_len_v6: u8,
     /// Connected datagram socket carrying the guest NIC's Ethernet frames, one per datagram.
     pub socket: net::UnixDatagram,
 }
@@ -40,24 +47,23 @@ impl Netstack {
     ///
     /// # Panics
     ///
-    /// Panics if `prefix_len` exceeds 32.
-    pub fn new(
-        Config {
-            address,
-            mac,
-            prefix_len,
-            socket,
-        }: Config,
-    ) -> Self {
+    /// Panics if `prefix_len_v4` exceeds 32 or `prefix_len_v6` exceeds 128.
+    pub fn new(config: Config) -> Self {
         let mut device = Device::default();
-        let ifconfig = iface::Config::new(EthernetAddress(mac).into());
+        let ifconfig = iface::Config::new(EthernetAddress(config.mac).into());
         let mut iface = Interface::new(ifconfig, &mut device, Instant::now());
-        let cidr = Ipv4Cidr::new(address, prefix_len);
-        iface.update_ip_addrs(|addrs| addrs.push(cidr.into()).expect("first address fits"));
+        iface.set_any_ip(true);
+        let cidr_v4 = Ipv4Cidr::new(config.address_v4, config.prefix_len_v4);
+        let cidr_v6 = Ipv6Cidr::new(config.address_v6, config.prefix_len_v6);
+        iface.update_ip_addrs(|addrs| {
+            addrs
+                .extend_from_slice(&[cidr_v4.into(), cidr_v6.into()])
+                .expect("ip addresses fit");
+        });
         Self {
             device,
             iface,
-            socket,
+            socket: config.socket,
         }
     }
 

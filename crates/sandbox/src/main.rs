@@ -11,7 +11,7 @@ mod supervise;
 use std::{
     collections::HashMap,
     env, error, io, mem,
-    net::Ipv4Addr,
+    net::{Ipv4Addr, Ipv6Addr},
     os::unix::net::{UnixDatagram, UnixListener, UnixStream},
     process::{ExitCode, ExitStatus},
 };
@@ -22,14 +22,18 @@ use tracing_subscriber::fmt;
 
 use crate::{args::Args, share::Share};
 
-/// Address of the network stack on the guest's link.
-const NETSTACK_ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+/// IPv4 address of the network stack on the guest's link, in the non-globally-routed RFC 7335 range.
+const NETSTACK_ADDRESS_V4: Ipv4Addr = Ipv4Addr::new(192, 0, 0, 2);
+/// Prefix length of the guest's IPv4 link subnet.
+const NETSTACK_PREFIX_LEN_V4: u8 = 31;
+
+/// IPv6 address of the network stack on the guest's link, in a random RFC 4193 ULA prefix.
+const NETSTACK_ADDRESS_V6: Ipv6Addr = Ipv6Addr::new(0xfd57, 0xba8a, 0x702f, 0, 0, 0, 0, 2);
+/// Prefix length of the guest's IPv6 link subnet.
+const NETSTACK_PREFIX_LEN_V6: u8 = 127;
 
 /// MAC address of the network stack on the guest's link, locally administered.
 const NETSTACK_MAC: [u8; 6] = [0x02, 0, 0, 0, 0, 1];
-
-/// Prefix length of the guest's link subnet.
-const NETSTACK_PREFIX_LEN: u8 = 24;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -70,9 +74,11 @@ async fn main() -> ExitCode {
 async fn run(mut args: Args) -> Result<ExitCode, Error> {
     let (socket, vmm_socket) = datagram_pair().map_err(Error::CreateNetstackSockets)?;
     let netstack = Netstack::new(sandbox_net::Config {
-        address: NETSTACK_ADDRESS,
+        address_v4: NETSTACK_ADDRESS_V4,
+        prefix_len_v4: NETSTACK_PREFIX_LEN_V4,
+        address_v6: NETSTACK_ADDRESS_V6,
+        prefix_len_v6: NETSTACK_PREFIX_LEN_V6,
         mac: NETSTACK_MAC,
-        prefix_len: NETSTACK_PREFIX_LEN,
         socket,
     });
     let networks = vec![sandbox_vmm::Network {
