@@ -4,7 +4,7 @@ mod device;
 #[cfg(test)]
 mod tests;
 
-use std::{io, net::Ipv4Addr, os::unix::net::UnixDatagram};
+use std::{io, net::Ipv4Addr};
 
 use smoltcp::{
     iface::{self, Interface, SocketSet},
@@ -17,35 +17,30 @@ use crate::device::Device;
 
 #[derive(Debug)]
 pub struct Config {
-    /// Address of the netstack on the guest's link.
+    /// Address of the network stack on the guest's link.
     pub address: Ipv4Addr,
-    /// MAC address of the netstack on the guest's link.
+    /// MAC address of the network stack on the guest's link.
     pub mac: [u8; 6],
     /// Prefix length of the guest's link subnet.
     pub prefix_len: u8,
     /// Connected datagram socket carrying the guest NIC's Ethernet frames, one per datagram.
-    pub socket: UnixDatagram,
+    pub socket: net::UnixDatagram,
 }
 
-/// A userspace netstack serving a guest NIC.
+/// A userspace network stack serving a guest NIC.
 #[expect(missing_debug_implementations, reason = "Interface isn't Debug")]
 pub struct Netstack {
     device: Device,
     iface: Interface,
-    /// Socket carrying the guest NIC's Ethernet frames, one per datagram.
     socket: net::UnixDatagram,
 }
 
 impl Netstack {
-    /// Creates a netstack serving the guest NIC of `config`, consuming its socket.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the socket can't be registered with the runtime.
+    /// Creates a network stack serving the guest NIC of `config`, consuming its socket.
     ///
     /// # Panics
     ///
-    /// Panics if called outside a tokio runtime, or if `prefix_len` exceeds 32.
+    /// Panics if `prefix_len` exceeds 32.
     pub fn new(
         Config {
             address,
@@ -53,23 +48,21 @@ impl Netstack {
             prefix_len,
             socket,
         }: Config,
-    ) -> io::Result<Self> {
-        socket.set_nonblocking(true)?;
-        let socket = net::UnixDatagram::from_std(socket)?;
+    ) -> Self {
         let mut device = Device::default();
         let ifconfig = iface::Config::new(EthernetAddress(mac).into());
         let mut iface = Interface::new(ifconfig, &mut device, Instant::now());
         let cidr = Ipv4Cidr::new(address, prefix_len);
         iface.update_ip_addrs(|addrs| addrs.push(cidr.into()).expect("first address fits"));
-        Ok(Self {
+        Self {
             device,
             iface,
             socket,
-        })
+        }
     }
 
-    /// Drives the netstack until the guest closes its NIC, which is only noticed on send. Frames
-    /// still queued from the guest are dropped.
+    /// Drives the network stack until the guest closes its NIC, which is only noticed on send.
+    /// Frames still queued from the guest are dropped.
     ///
     /// # Errors
     ///

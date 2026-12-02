@@ -12,8 +12,8 @@ use crate::{Error, exit_code};
 mod tests;
 
 /// Waits for `instance`, returning its exit code, or for `netstack` or the first of `daemons`, by
-/// tag, to fail. A clean netstack exit is not an error, as the netstack stops once the guest's NIC
-/// is closed, possibly before the instance is reaped.
+/// tag, to fail. A clean network stack exit is not an error, as the network stack stops once the
+/// guest's NIC is closed, possibly before the instance is reaped.
 pub async fn supervise<I, N, D>(
     instance: I,
     netstack: N,

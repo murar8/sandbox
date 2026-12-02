@@ -1,4 +1,4 @@
-use std::{net::Ipv4Addr, os::unix::net::UnixDatagram};
+use std::net::Ipv4Addr;
 
 use smoltcp::wire::{
     ArpOperation, ArpPacket, ArpRepr, EthernetAddress, EthernetFrame, EthernetProtocol,
@@ -24,18 +24,16 @@ struct Host {
     mac: EthernetAddress,
 }
 
-/// Creates a netstack, returning it with the guest's end of its socket.
+/// Creates a network stack, returning it with the guest's end of its socket.
 fn netstack() -> (Netstack, net::UnixDatagram) {
-    let (socket, guest) = UnixDatagram::pair().unwrap();
-    let netstack = Netstack::new(Config {
+    let (socket, guest) = net::UnixDatagram::pair().unwrap();
+    let config = Config {
         address: NETSTACK.address,
         mac: NETSTACK.mac.0,
         prefix_len: 24,
         socket,
-    });
-    guest.set_nonblocking(true).unwrap();
-    let datagram = net::UnixDatagram::from_std(guest);
-    (netstack.unwrap(), datagram.unwrap())
+    };
+    (Netstack::new(config), guest)
 }
 
 /// Builds a frame from `from` to `to`, its `len`-byte payload written by `emit`.
@@ -89,7 +87,7 @@ async fn answers_arp() {
 #[tokio::test]
 async fn stops_on_guest_close() {
     let (netstack, guest) = netstack();
-    // The close is only noticed on send, so give the netstack something to answer.
+    // The close is only noticed on send, so give the network stack something to answer.
     let arp_request = arp(ArpOperation::Request, &GUEST, &NETSTACK);
     guest.send(&arp_request).await.unwrap();
     drop(guest);

@@ -17,14 +17,15 @@ use std::{
 };
 
 use sandbox_net::Netstack;
+use tokio::net;
 use tracing_subscriber::fmt;
 
 use crate::{args::Args, share::Share};
 
-/// Address of the netstack on the guest's link.
+/// Address of the network stack on the guest's link.
 const NETSTACK_ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
 
-/// MAC address of the netstack on the guest's link, locally administered.
+/// MAC address of the network stack on the guest's link, locally administered.
 const NETSTACK_MAC: [u8; 6] = [0x02, 0, 0, 0, 0, 1];
 
 /// Prefix length of the guest's link subnet.
@@ -32,11 +33,11 @@ const NETSTACK_PREFIX_LEN: u8 = 24;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("failed to create netstack")]
-    CreateNetstack(#[source] io::Error),
+    #[error("failed to create sockets for network stack")]
+    CreateNetstackSockets(#[source] io::Error),
     #[error("failed to create sockets for share `{tag}`")]
-    CreateSockets { tag: String, source: io::Error },
-    #[error("netstack failed")]
+    CreateShareSockets { tag: String, source: io::Error },
+    #[error("network stack failed")]
     NetstackFailed(#[source] io::Error),
     #[error("instance has no exit code or signal: {0}")]
     NoExitCode(ExitStatus),
@@ -67,21 +68,20 @@ async fn main() -> ExitCode {
 }
 
 async fn run(mut args: Args) -> Result<ExitCode, Error> {
-    let (socket, vmm_socket) = UnixDatagram::pair().map_err(Error::CreateNetstack)?;
+    let (socket, vmm_socket) = datagram_pair().map_err(Error::CreateNetstackSockets)?;
     let netstack = Netstack::new(sandbox_net::Config {
         address: NETSTACK_ADDRESS,
         mac: NETSTACK_MAC,
         prefix_len: NETSTACK_PREFIX_LEN,
         socket,
-    })
-    .map_err(Error::CreateNetstack)?;
+    });
     let networks = vec![sandbox_vmm::Network {
         fd: vmm_socket.into(),
     }];
     let mut vmm_shares = vec![];
     let mut daemons = HashMap::new();
     for share in mem::take(&mut args.shares) {
-        let (listener, stream) = create_sockets(&share)?;
+        let (listener, stream) = create_share_sockets(&share)?;
         let daemon = spawn_virtiofsd(&share, listener)?;
         let tag = share.tag.clone();
         let fd = stream.into();
@@ -93,8 +93,8 @@ async fn run(mut args: Args) -> Result<ExitCode, Error> {
     supervise::supervise(instance, netstack.run(), daemons).await
 }
 
-fn create_sockets(share: &Share) -> Result<(UnixListener, UnixStream), Error> {
-    listener_pair().map_err(|source| Error::CreateSockets {
+fn create_share_sockets(share: &Share) -> Result<(UnixListener, UnixStream), Error> {
+    listener_pair().map_err(|source| Error::CreateShareSockets {
         tag: share.tag.clone(),
         source,
     })
@@ -108,6 +108,14 @@ fn listener_pair() -> io::Result<(UnixListener, UnixStream)> {
     let stream = UnixStream::connect(path)?;
     dir.close()?;
     Ok((listener, stream))
+}
+
+/// Creates a connected datagram pair, only the first end nonblocking and registered with tokio.
+fn datagram_pair() -> io::Result<(net::UnixDatagram, UnixDatagram)> {
+    let (socket, vmm_socket) = UnixDatagram::pair()?;
+    socket.set_nonblocking(true)?;
+    let socket = net::UnixDatagram::from_std(socket)?;
+    Ok((socket, vmm_socket))
 }
 
 #[tracing::instrument(name = "virtiofsd", skip_all, fields(tag = %share.tag))]

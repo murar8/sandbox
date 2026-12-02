@@ -120,6 +120,6 @@ async fn fails_on_netstack_failure() {
     let err = supervise(process(false, Hang), netstack(WaitFails), daemons)
         .await
         .unwrap_err();
-    assert_eq!(err.to_string(), "netstack failed");
+    assert_eq!(err.to_string(), "network stack failed");
     assert_matches!(err, Error::NetstackFailed(e) if e.to_string() == "wait");
 }
