@@ -15,7 +15,7 @@ use tokio::{
     io::{self, AsyncReadExt as _, AsyncWriteExt as _},
     net,
 };
-use tokio_test::{assert_pending, task};
+use tokio_test::{assert_pending, assert_ready, task};
 
 use crate::common::{GUEST, NETSTACK, TCP, arp, frame, ndisc, netstack, recv, spawn_netstack};
 
@@ -369,6 +369,15 @@ async fn writes_to_guest() {
     let segment = parse_tcp(&reply);
     assert_eq!(segment.seq_number(), ack_number);
     assert_eq!(segment.payload(), b"hello");
+}
+
+#[tokio::test]
+async fn writes_zero_length_buffer() {
+    let (mut listener, guest) = spawn_netstack(TCP);
+    handshake(&guest).await;
+    let mut stream = listener.accept().await.unwrap();
+    let written = assert_ready!(task::spawn(stream.write(&[])).poll());
+    assert_eq!(written.unwrap(), 0);
 }
 
 #[tokio::test]

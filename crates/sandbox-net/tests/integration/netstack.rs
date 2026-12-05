@@ -1,8 +1,8 @@
-use std::{io, net::Shutdown};
+use std::{io, net::Shutdown, os::fd::OwnedFd};
 
 use sandbox_net::{Config, Netstack};
 use smoltcp::wire::ArpOperation;
-use tokio::net;
+use tokio::{io::AsyncWriteExt as _, net};
 
 use crate::common::{GUEST, NETSTACK, TCP, arp, config, netstack};
 
@@ -25,6 +25,24 @@ async fn fails_on_send_error() {
     guest.send(&arp_request).await.unwrap();
     let err = netstack.run().await.unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+}
+
+#[tokio::test]
+async fn fails_on_recv_error() {
+    // A stream socket, as Linux fails its reads, unlike a datagram socket's, once the peer closes
+    // with data unread.
+    let (socket, mut guest) = net::UnixStream::pair().unwrap();
+    let socket = OwnedFd::from(socket.into_std().unwrap());
+    let socket = net::UnixDatagram::from_std(socket.into()).unwrap();
+    let (netstack, _listener) = Netstack::new(config(socket, TCP));
+    let netstack = tokio::spawn(netstack.run());
+    let arp_request = arp(ArpOperation::Request, &GUEST, &NETSTACK);
+    guest.write_all(&arp_request).await.unwrap();
+    // Closes with the reply unread.
+    guest.readable().await.unwrap();
+    drop(guest);
+    let err = netstack.await.unwrap().unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::ConnectionReset);
 }
 
 #[tokio::test]

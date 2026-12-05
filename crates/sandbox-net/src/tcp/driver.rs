@@ -59,11 +59,6 @@ impl Driver {
         self.close_dropped();
     }
 
-    /// Updates sockets before the interface polls them.
-    pub fn before_poll(&mut self) {
-        self.close_dropped();
-    }
-
     /// Closes the sockets of dropped streams and failed handshakes, resetting those with unread data
     /// like Linux, and frees them once their connection has closed.
     fn close_dropped(&mut self) {
