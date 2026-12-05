@@ -14,10 +14,11 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr},
     os::unix::net::{UnixDatagram, UnixListener, UnixStream},
     process::{ExitCode, ExitStatus},
+    time::Duration,
 };
 
-use sandbox_net::Netstack;
-use tokio::net;
+use sandbox_net::{Netstack, tcp};
+use tokio::{io::copy_bidirectional, net};
 use tracing_subscriber::fmt;
 
 use crate::{args::Args, share::Share};
@@ -34,6 +35,15 @@ const NETSTACK_PREFIX_LEN_V6: u8 = 127;
 
 /// MAC address of the network stack on the guest's link, locally administered.
 const NETSTACK_MAC: [u8; 6] = [0x02, 0, 0, 0, 0, 1];
+
+/// Size of each guest TCP connection's receive and send buffers.
+const NETSTACK_TCP_BUFFER_SIZE_BYTES: usize = 64 * 1024;
+/// How long a guest TCP connection may go without hearing from the guest before it is reset.
+const NETSTACK_TCP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Interval of probes keeping idle guest TCP connections alive.
+const NETSTACK_TCP_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(30);
+/// Maximum concurrent guest TCP connections, bounding netstack memory to 128 MiB.
+const NETSTACK_TCP_MAX_SOCKETS: usize = 1024;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -73,14 +83,21 @@ async fn main() -> ExitCode {
 
 async fn run(mut args: Args) -> Result<ExitCode, Error> {
     let (socket, vmm_socket) = datagram_pair().map_err(Error::CreateNetstackSockets)?;
-    let netstack = Netstack::new(sandbox_net::Config {
+    let (netstack, tcp_listener) = Netstack::new(sandbox_net::Config {
         address_v4: NETSTACK_ADDRESS_V4,
         prefix_len_v4: NETSTACK_PREFIX_LEN_V4,
         address_v6: NETSTACK_ADDRESS_V6,
         prefix_len_v6: NETSTACK_PREFIX_LEN_V6,
         mac: NETSTACK_MAC,
         socket,
+        tcp: tcp::Config {
+            buffer_size_bytes: NETSTACK_TCP_BUFFER_SIZE_BYTES,
+            idle_timeout: NETSTACK_TCP_IDLE_TIMEOUT,
+            keep_alive_interval: NETSTACK_TCP_KEEP_ALIVE_INTERVAL,
+            max_sockets: NETSTACK_TCP_MAX_SOCKETS,
+        },
     });
+    tokio::spawn(forward(tcp_listener));
     let networks = vec![sandbox_vmm::Network {
         fd: vmm_socket.into(),
     }];
@@ -97,6 +114,24 @@ async fn run(mut args: Args) -> Result<ExitCode, Error> {
     let config = config::vmm(args, networks, vmm_shares);
     let instance = sandbox_vmm::spawn(config).map_err(Error::SpawnInstance)?;
     supervise::supervise(instance, netstack.run(), daemons).await
+}
+
+/// Forwards every guest connection straight to its destination.
+// TODO: Route through the credential-injecting proxy instead.
+async fn forward(mut listener: tcp::Listener) {
+    while let Some(mut stream) = listener.accept().await {
+        tokio::spawn(async move {
+            if let Err(err) = forward_connection(&mut stream).await {
+                tracing::debug!(dst = %stream.local_addr(), error = %err, "failed to forward connection");
+                stream.abort();
+            }
+        });
+    }
+}
+
+async fn forward_connection(stream: &mut tcp::Stream) -> io::Result<(u64, u64)> {
+    let mut upstream = net::TcpStream::connect(stream.local_addr()).await?;
+    copy_bidirectional(stream, &mut upstream).await
 }
 
 fn create_share_sockets(share: &Share) -> Result<(UnixListener, UnixStream), Error> {

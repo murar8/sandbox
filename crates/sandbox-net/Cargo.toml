@@ -3,11 +3,12 @@ name = "sandbox-net"
 edition.workspace = true
 
 [dependencies]
-smoltcp = { workspace = true, features = ["medium-ethernet", "proto-ipv4", "proto-ipv6", "socket-tcp", "std"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "time"] }
+smoltcp = { workspace = true, features = ["async", "medium-ethernet", "proto-ipv4", "proto-ipv6", "socket-tcp", "std"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "sync", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt"] }
+tokio-test.workspace = true
 
 [lints]
 workspace = true
