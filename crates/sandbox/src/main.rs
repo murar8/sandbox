@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use sandbox_net::{Netstack, tcp};
+use sandbox_net::{Runner, tcp};
 use tokio::{io::copy_bidirectional, net};
 use tracing_subscriber::fmt;
 
@@ -48,13 +48,13 @@ const NETSTACK_TCP_MAX_SOCKETS: usize = 1024;
 #[derive(Debug, thiserror::Error)]
 enum Error {
     #[error("failed to create sockets for network stack")]
-    CreateNetstackSockets(#[source] io::Error),
+    CreateRunnerSockets(#[source] io::Error),
     #[error("failed to create sockets for share `{tag}`")]
     CreateShareSockets { tag: String, source: io::Error },
-    #[error("network stack failed")]
-    NetstackFailed(#[source] io::Error),
     #[error("instance has no exit code or signal: {0}")]
     NoExitCode(ExitStatus),
+    #[error("network stack failed")]
+    RunnerFailed(#[source] io::Error),
     #[error("failed to spawn instance")]
     SpawnInstance(#[source] io::Error),
     #[error("failed to spawn virtiofsd for share `{tag}`")]
@@ -82,8 +82,8 @@ async fn main() -> ExitCode {
 }
 
 async fn run(mut args: Args) -> Result<ExitCode, Error> {
-    let (socket, vmm_socket) = datagram_pair().map_err(Error::CreateNetstackSockets)?;
-    let (netstack, tcp_listener) = Netstack::new(sandbox_net::Config {
+    let (socket, vmm_socket) = datagram_pair().map_err(Error::CreateRunnerSockets)?;
+    let (runner, tcp_listener) = Runner::new(sandbox_net::Config {
         address_v4: NETSTACK_ADDRESS_V4,
         prefix_len_v4: NETSTACK_PREFIX_LEN_V4,
         address_v6: NETSTACK_ADDRESS_V6,
@@ -113,7 +113,7 @@ async fn run(mut args: Args) -> Result<ExitCode, Error> {
     }
     let config = config::vmm(args, networks, vmm_shares);
     let instance = sandbox_vmm::spawn(config).map_err(Error::SpawnInstance)?;
-    supervise::supervise(instance, netstack.run(), daemons).await
+    supervise::supervise(instance, runner.run(), daemons).await
 }
 
 /// Forwards every guest connection straight to its destination.

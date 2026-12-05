@@ -75,6 +75,14 @@ args = [
 ]
 
 [[repos.hooks]]
+id = "cargo-mutants"
+name = "cargo mutants"
+language = "script"
+entry = "scripts/cargo-mutants-diff.sh"
+types = ["rust"]
+pass_filenames = false
+
+[[repos.hooks]]
 id = "tombi-format"
 name = "tombi-format"
 language = "system"

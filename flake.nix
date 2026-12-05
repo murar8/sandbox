@@ -31,6 +31,7 @@
           packages = [
             rustToolchain
             pkgs.cargo-llvm-cov
+            pkgs.cargo-mutants
             pkgs.cloud-hypervisor
             pkgs.nixfmt
             pkgs.prek

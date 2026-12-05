@@ -89,7 +89,7 @@ impl AsyncRead for Stream {
 impl AsyncWrite for Stream {
     /// Like tokio's `TcpStream`, doesn't wait for written data to reach the guest.
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
+        Poll::from(Ok(())) // As cargo-mutants would, so it skips the equivalent mutant.
     }
 
     /// Queues a FIN after written data, without waiting for either to reach the guest.

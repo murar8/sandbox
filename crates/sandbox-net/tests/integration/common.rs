@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use sandbox_net::{Config, Netstack, tcp};
+use sandbox_net::{Config, Runner, tcp};
 use smoltcp::{
     phy::ChecksumCapabilities,
     wire::{
@@ -58,17 +58,17 @@ pub fn config(socket: net::UnixDatagram, tcp: tcp::Config) -> Config {
     }
 }
 
-/// Creates a network stack, returning it with its listener and the guest's end of its socket.
-pub fn netstack(tcp: tcp::Config) -> (Netstack, tcp::Listener, net::UnixDatagram) {
+/// Creates a runner, returning it with its listener and the guest's end of its socket.
+pub fn runner(tcp: tcp::Config) -> (Runner, tcp::Listener, net::UnixDatagram) {
     let (socket, guest) = net::UnixDatagram::pair().unwrap();
-    let (netstack, listener) = Netstack::new(config(socket, tcp));
-    (netstack, listener, guest)
+    let (runner, listener) = Runner::new(config(socket, tcp));
+    (runner, listener, guest)
 }
 
-/// Creates and runs a network stack, returning its listener and the guest's end of its socket.
-pub fn spawn_netstack(tcp: tcp::Config) -> (tcp::Listener, net::UnixDatagram) {
-    let (netstack, listener, guest) = netstack(tcp);
-    tokio::spawn(netstack.run());
+/// Creates and spawns a runner, returning its listener and the guest's end of its socket.
+pub fn spawn_runner(tcp: tcp::Config) -> (tcp::Listener, net::UnixDatagram) {
+    let (runner, listener, guest) = runner(tcp);
+    tokio::spawn(runner.run());
     (listener, guest)
 }
 

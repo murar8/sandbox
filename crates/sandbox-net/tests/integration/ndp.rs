@@ -2,11 +2,11 @@ use std::net::Ipv6Addr;
 
 use smoltcp::wire::{EthernetAddress, NdiscNeighborFlags, NdiscRepr};
 
-use crate::common::{GUEST, NETSTACK, TCP, ndisc, recv, spawn_netstack};
+use crate::common::{GUEST, NETSTACK, TCP, ndisc, recv, spawn_runner};
 
 #[tokio::test]
 async fn answers_ndp() {
-    let (_listener, guest) = spawn_netstack(TCP);
+    let (_listener, guest) = spawn_runner(TCP);
     // Solicited-node multicast address of the target, and its Ethernet multicast address.
     let [.., a, b, c] = NETSTACK.address_v6.octets();
     let solicited_node = Ipv6Addr::from([0xff, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0xff, a, b, c]);

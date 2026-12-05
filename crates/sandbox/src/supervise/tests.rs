@@ -4,9 +4,10 @@ use std::{
     future, io,
     os::unix::process::ExitStatusExt as _,
     process::{ExitCode, ExitStatus},
+    time::Duration,
 };
 
-use tokio::task;
+use tokio::{task, time};
 
 use super::supervise;
 use crate::Error;
@@ -18,6 +19,16 @@ enum Outcome {
     Exit(i32),
     Hang,
     WaitFails,
+}
+
+/// Awaits `future`, failing instead of hanging on the paused clock.
+async fn completes<F>(future: F) -> F::Output
+where
+    F: Future,
+{
+    time::timeout(Duration::from_secs(1), future)
+        .await
+        .expect("supervision should finish")
 }
 
 /// Behaves as `outcome`, after yielding once if `yields`. Shared by instances and daemons so that
@@ -34,44 +45,42 @@ async fn process(yields: bool, outcome: Outcome) -> io::Result<ExitStatus> {
 }
 
 /// Behaves as `outcome`, with any exit status as a clean exit.
-async fn netstack(outcome: Outcome) -> io::Result<()> {
+async fn runner(outcome: Outcome) -> io::Result<()> {
     process(false, outcome).await.map(drop)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn returns_instance_code_after_clean_daemon_exit() {
     let daemons = HashMap::from([(String::from("a"), process(false, Exit(0)))]);
-    let code = supervise(process(true, Exit(3 << 8)), netstack(Hang), daemons).await;
+    let supervision = supervise(process(true, Exit(3 << 8)), runner(Hang), daemons);
+    let code = completes(supervision).await;
     assert_eq!(code.unwrap(), ExitCode::from(3));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn fails_on_instance_wait() {
     let daemons = HashMap::from([(String::from("a"), process(false, Hang))]);
-    let err = supervise(process(false, WaitFails), netstack(Hang), daemons)
-        .await
-        .unwrap_err();
+    let supervision = supervise(process(false, WaitFails), runner(Hang), daemons);
+    let err = completes(supervision).await.unwrap_err();
     assert_matches!(err, Error::WaitInstance(e) if e.to_string() == "wait");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn fails_on_no_exit_code() {
     let daemons = HashMap::from([(String::from("a"), process(false, Hang))]);
-    let err = supervise(process(false, Exit(0x137f)), netstack(Hang), daemons)
-        .await
-        .unwrap_err();
+    let supervision = supervise(process(false, Exit(0x137f)), runner(Hang), daemons);
+    let err = completes(supervision).await.unwrap_err();
     let message =
         "instance has no exit code or signal: stopped (not terminated) by signal: 19 (SIGSTOP)";
     assert_eq!(err.to_string(), message);
     assert_matches!(err, Error::NoExitCode(status) if status.into_raw() == 0x137f);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn fails_on_daemon_failure() {
     let daemons = HashMap::from([(String::from("a"), process(false, Exit(1 << 8)))]);
-    let err = supervise(process(false, Hang), netstack(Hang), daemons)
-        .await
-        .unwrap_err();
+    let supervision = supervise(process(false, Hang), runner(Hang), daemons);
+    let err = completes(supervision).await.unwrap_err();
     assert_eq!(
         err.to_string(),
         "virtiofsd of share `a` failed: exit status: 1"
@@ -82,24 +91,22 @@ async fn fails_on_daemon_failure() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn fails_on_daemon_failure_after_clean_exit() {
     let daemons = HashMap::from([
         (String::from("a"), process(false, Exit(0))),
         (String::from("b"), process(true, Exit(1 << 8))),
     ]);
-    let err = supervise(process(false, Hang), netstack(Hang), daemons)
-        .await
-        .unwrap_err();
+    let supervision = supervise(process(false, Hang), runner(Hang), daemons);
+    let err = completes(supervision).await.unwrap_err();
     assert_matches!(err, Error::VirtiofsdFailed { tag, .. } if tag == "b");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn fails_on_daemon_wait() {
     let daemons = HashMap::from([(String::from("a"), process(false, WaitFails))]);
-    let err = supervise(process(false, Hang), netstack(Hang), daemons)
-        .await
-        .unwrap_err();
+    let supervision = supervise(process(false, Hang), runner(Hang), daemons);
+    let err = completes(supervision).await.unwrap_err();
     assert_eq!(err.to_string(), "failed to wait for virtiofsd of share `a`");
     assert_matches!(
         err,
@@ -107,19 +114,19 @@ async fn fails_on_daemon_wait() {
     );
 }
 
-#[tokio::test]
-async fn returns_instance_code_after_clean_netstack_exit() {
+#[tokio::test(start_paused = true)]
+async fn returns_instance_code_after_clean_runner_exit() {
     let daemons = HashMap::from([(String::from("a"), process(false, Hang))]);
-    let code = supervise(process(true, Exit(3 << 8)), netstack(Exit(0)), daemons).await;
+    let supervision = supervise(process(true, Exit(3 << 8)), runner(Exit(0)), daemons);
+    let code = completes(supervision).await;
     assert_eq!(code.unwrap(), ExitCode::from(3));
 }
 
-#[tokio::test]
-async fn fails_on_netstack_failure() {
+#[tokio::test(start_paused = true)]
+async fn fails_on_runner_failure() {
     let daemons = HashMap::from([(String::from("a"), process(false, Hang))]);
-    let err = supervise(process(false, Hang), netstack(WaitFails), daemons)
-        .await
-        .unwrap_err();
+    let supervision = supervise(process(false, Hang), runner(WaitFails), daemons);
+    let err = completes(supervision).await.unwrap_err();
     assert_eq!(err.to_string(), "network stack failed");
-    assert_matches!(err, Error::NetstackFailed(e) if e.to_string() == "wait");
+    assert_matches!(err, Error::RunnerFailed(e) if e.to_string() == "wait");
 }

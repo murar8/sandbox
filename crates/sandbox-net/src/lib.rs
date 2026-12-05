@@ -4,7 +4,8 @@
 
 mod device;
 mod ip;
-mod netstack;
+mod runner;
+mod stack;
 pub mod tcp;
 
-pub use netstack::{Config, Netstack};
+pub use runner::{Config, Runner};

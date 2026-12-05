@@ -11,7 +11,7 @@ mod tests;
 const ETH_DATA_LEN: usize = 1500;
 
 /// Maximum Ethernet frame length excluding FCS.
-const MAX_FRAME_LEN: usize = ETH_DATA_LEN + ETHERNET_HEADER_LEN;
+pub const MAX_FRAME_LEN: usize = ETH_DATA_LEN + ETHERNET_HEADER_LEN;
 
 /// The guest NIC as seen by smoltcp, backed by one-frame buffers the caller fills and drains.
 #[derive(Debug)]

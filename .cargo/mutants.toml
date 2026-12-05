@@ -1,0 +1,7 @@
+# Mutants skipped on purpose.
+exclude_globs = ["**/main.rs", "**/lib.rs"]
+exclude_re = [
+  # Caught by `device` tests, but yielding tokens for an empty buffer hangs smoltcp's ingress loop.
+  "with \\|\\| in <impl phy::Device for Device>::receive",
+  "delete ! in <impl phy::Device for Device>::receive",
+]
